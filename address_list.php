@@ -146,110 +146,6 @@ function detectMikrotikError(string $out): string {
     return '';
 }
 
-/**
- * Парсинг /ip firewall address-list print detail without-paging
- * Кожен запис виглядає так:
- *  0 D  list=blocklist address=1.2.3.4 creation-time=jan/01/2026 00:00:00
- *  1    list="port scanners" address=5.6.7.8/24 comment="bad host"
- * Поля можуть бути на одному або кількох рядках з відступом
- */
-function parseAddressListDetail(string $raw): array {
-    $entries = [];
-
-    $lines   = explode("\n", $raw);
-    $current = '';
-    $blocks  = [];
-
-    foreach ($lines as $line) {
-        $line = rtrim($line);
-        if ($line === '') continue;
-        if (preg_match('/^\s{0,4}\d+[\s;]/', $line)) {
-            if ($current !== '') $blocks[] = $current;
-            $current = $line;
-        } else {
-            $current .= ' ' . ltrim($line);
-        }
-    }
-    if ($current !== '') $blocks[] = $current;
-
-    foreach ($blocks as $block) {
-        $block = preg_replace('/\s+/', ' ', trim($block));
-
-        // Номер і флаги: "0 D  list=..." або "1    list=..."
-        if (!preg_match('/^(\d+)\s*([XDIS]{0,3})\s+(.+)$/', $block, $hm)) continue;
-        $id      = $hm[1];
-        $flags   = $hm[2];
-        $rest    = $hm[3];
-        $disabled = str_contains($flags, 'X');
-        $dynamic  = str_contains($flags, 'D');
-
-        // Парсимо key=value або key="value with spaces"
-        // RouterOS: list="port scanners" address=1.2.3.4 comment="some text"
-        $fields = parseMikrotikFields($rest);
-
-        $listName = trim($fields['list']    ?? '');
-        $address  = trim($fields['address'] ?? '');
-        if ($listName === '' || $address === '') continue;
-
-        // creation-time: RouterOS виводить "jan/01/2026 00:00:00" — два токени
-        $created = '';
-        if (preg_match('/creation-time=(\w{3}\/\d{2}\/\d{4})\s+(\d{2}:\d{2}:\d{2})/', $block, $ctm)) {
-            $created = $ctm[1] . ' ' . $ctm[2];
-        } elseif (!empty($fields['creation-time'])) {
-            $created = $fields['creation-time'];
-        }
-
-        $entries[] = [
-            'id'       => $id,
-            'list'     => $listName,
-            'address'  => $address,
-            'disabled' => $disabled,
-            'dynamic'  => $dynamic,
-            'created'  => $created,
-            'timeout'  => trim($fields['timeout'] ?? ''),
-            'comment'  => trim($fields['comment'] ?? ''),
-        ];
-    }
-    return $entries;
-}
-
-/**
- * Парсить рядок RouterOS виду: key=value key2="value with spaces" key3=plain
- * Повертає асоціативний масив полів
- */
-function parseMikrotikFields(string $s): array {
-    $fields = [];
-
-    // Спочатку шукаємо list= окремо, бо значення може містити пробіли без лапок
-    // Знаходимо address= як якір — між list= і address= є назва списку
-    if (preg_match('/\blist=("([^"]*)"|([^\s=]+(?:\s+[^\s=]+)*))\s+address=/i', $s, $lm)) {
-        $fields['list'] = $lm[2] !== '' ? $lm[2] : rtrim($lm[3]);
-    } elseif (preg_match('/\blist=("([^"]*)"|(\S+))/i', $s, $lm)) {
-        $fields['list'] = $lm[2] !== '' ? $lm[2] : $lm[3];
-    }
-
-    // address= завжди без пробілів (IP або CIDR)
-    if (preg_match('/\baddress=(\S+)/i', $s, $m)) {
-        $fields['address'] = $m[1];
-    }
-
-    // timeout= без пробілів
-    if (preg_match('/\btimeout=(\S+)/i', $s, $m)) {
-        $fields['timeout'] = $m[1];
-    }
-
-    // comment= може бути в лапках або без
-    if (preg_match('/\bcomment="([^"]*)"/i', $s, $m)) {
-        $fields['comment'] = $m[1];
-    } elseif (preg_match('/\bcomment=(\S+)/i', $s, $m)) {
-        $fields['comment'] = $m[1];
-    }
-
-    // creation-time= обробляється окремо в parseAddressListDetail
-
-    return $fields;
-}
-
 function parseAddressListOutput(string $raw): array {
     $entries = [];
     $lines   = explode("\n", $raw);
@@ -346,13 +242,14 @@ function parseAddressListOutput(string $raw): array {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Address List — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
-<script>(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();</script>
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
+<script>(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();</script>
 </head>
-<body>
+<body class="bg-body-tertiary">
 <div class="page-wrap">
 
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'addrlist', $sid); ?>
+<?php renderNav($user, 'addrlist', $sid); ?>
 
 <div class="breadcrumbs"><div class="container">
   <a href="servers.php">Сервери</a><span class="bc-sep">›</span>
@@ -374,7 +271,7 @@ function parseAddressListOutput(string $raw): array {
 <!-- ── Вибір сервера ── -->
 <div class="srv-select" style="margin-bottom:20px">
   <label style="font-size:.82rem;color:var(--gray-mid);font-weight:600">🔶 MikroTik сервер:</label>
-  <select id="srvSelect" onchange="selectServer(this.value)">
+  <select id="srvSelect" class="form-select w-auto" onchange="selectServer(this.value)">
     <option value="">— Оберіть сервер —</option>
     <?php foreach ($servers as $s): ?>
     <option value="<?= $s['id'] ?>" <?= $sid == $s['id'] ? 'selected' : '' ?>>
@@ -383,7 +280,7 @@ function parseAddressListOutput(string $raw): array {
     <?php endforeach; ?>
   </select>
   <?php if ($sid): ?>
-  <button class="tg-btn" onclick="loadLists()" id="btnLoad">⟳ Завантажити</button>
+  <button class="btn btn-primary" onclick="loadLists()" id="btnLoad">⟳ Завантажити</button>
   <?php endif; ?>
 </div>
 
@@ -412,40 +309,35 @@ function parseAddressListOutput(string $raw): array {
       <div>
         <label class="form-label">Список (Address List)</label>
         <div style="display:flex;gap:6px">
-          <select id="addList" style="flex:1;padding:8px 10px;border:1px solid var(--gray-border);border-radius:6px;font-size:.83rem;background:var(--white);color:var(--gray-text)">
+          <select id="addList" class="form-select">
             <option value="">— завантажується —</option>
           </select>
         </div>
         <div style="margin-top:6px;display:flex;align-items:center;gap:6px">
-          <input type="text" id="newListName" placeholder="або новий список..."
-            style="flex:1;padding:6px 10px;border:1px solid var(--gray-border);border-radius:6px;font-size:.8rem;background:var(--white);color:var(--gray-text)">
+          <input type="text" id="newListName" class="form-control form-control-sm" placeholder="або новий список...">
         </div>
       </div>
       <div>
         <label class="form-label">IP адреса / підмережа</label>
-        <input type="text" id="addAddress" placeholder="192.168.1.1 або 10.0.0.0/24"
-          style="width:100%;padding:8px 10px;border:1px solid var(--gray-border);border-radius:6px;font-size:.83rem;box-sizing:border-box;background:var(--white);color:var(--gray-text)">
+        <input type="text" id="addAddress" class="form-control" placeholder="192.168.1.1 або 10.0.0.0/24">
       </div>
       <div>
         <label class="form-label">Тип запису</label>
-        <select id="addType" onchange="toggleTimeout(this.value)"
-          style="width:100%;padding:8px 10px;border:1px solid var(--gray-border);border-radius:6px;font-size:.83rem;background:var(--white);color:var(--gray-text)">
+        <select id="addType" class="form-select" onchange="toggleTimeout(this.value)">
           <option value="static">🔒 static (постійний)</option>
           <option value="dynamic">⏱ dynamic (з таймаутом)</option>
         </select>
         <div id="timeoutWrap" style="margin-top:6px;display:none">
-          <input type="text" id="addTimeout" value="10d 00:00:00" placeholder="10d 00:00:00"
-            style="width:100%;padding:6px 10px;border:1px solid var(--gray-border);border-radius:6px;font-size:.8rem;box-sizing:border-box;background:var(--white);color:var(--gray-text)"
+          <input type="text" id="addTimeout" class="form-control form-control-sm" value="10d 00:00:00" placeholder="10d 00:00:00"
             title="Формат: 10d 00:00:00 або 1w2d3h або 30m">
         </div>
       </div>
       <div>
         <label class="form-label">Коментар (необов'язково)</label>
-        <input type="text" id="addComment" placeholder="Причина блокування..."
-          style="width:100%;padding:8px 10px;border:1px solid var(--gray-border);border-radius:6px;font-size:.83rem;box-sizing:border-box;background:var(--white);color:var(--gray-text)">
+        <input type="text" id="addComment" class="form-control" placeholder="Причина блокування...">
       </div>
       <div>
-        <button class="tg-btn" onclick="addIP()" id="btnAdd" style="padding:9px 20px">
+        <button class="btn btn-primary" onclick="addIP()" id="btnAdd">
           ➕ Додати
         </button>
       </div>
@@ -458,11 +350,9 @@ function parseAddressListOutput(string $raw): array {
   <div class="card-header" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
     <div class="card-header-title" style="flex:1"><div class="section-head-icon">📋</div> Записи Address List</div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <input type="text" id="searchInput" placeholder="🔍 Пошук IP або списку..."
-        oninput="filterTable()"
-        style="padding:6px 12px;border:1px solid var(--gray-border);border-radius:6px;font-size:.8rem;width:220px;background:var(--white);color:var(--gray-text)">
-      <select id="filterList" onchange="filterTable()"
-        style="padding:6px 10px;border:1px solid var(--gray-border);border-radius:6px;font-size:.8rem;background:var(--white);color:var(--gray-text)">
+      <input type="text" id="searchInput" class="form-control form-control-sm" style="width:220px" placeholder="🔍 Пошук IP або списку..."
+        oninput="filterTable()">
+      <select id="filterList" class="form-select form-select-sm w-auto" onchange="filterTable()">
         <option value="">Всі списки</option>
       </select>
       <span id="entryCount" style="font-size:.78rem;color:var(--gray-mid)"></span>
@@ -488,12 +378,12 @@ function parseAddressListOutput(string $raw): array {
   <div class="mini-modal-box">
     <div class="mini-modal-title">🗑 Видалити запис?</div>
     <div id="confirmText" style="font-size:.85rem;color:var(--gray-text);margin-bottom:8px"></div>
-    <div id="confirmWarn" style="display:none;font-size:.78rem;background:#fff8e1;border:1px solid #ffe082;color:#7c5a00;padding:7px 10px;border-radius:5px;margin-bottom:8px">
+    <div id="confirmWarn" style="display:none;font-size:.78rem;background:var(--bs-warning-bg-subtle);border:1px solid var(--bs-warning-border-subtle);color:var(--bs-warning-text-emphasis);padding:7px 10px;border-radius:5px;margin-bottom:8px">
       ⚠ Dynamic запис — створений автоматично правилом firewall. RouterOS може відновити його.
     </div>
     <div style="font-size:.78rem;color:var(--gray-mid)">Ця дія незворотня — запис буде видалено з RouterOS</div>
     <div class="mini-modal-footer">
-      <button class="btn btn-outline btn-sm" onclick="closeConfirm()">Скасувати</button>
+      <button class="btn btn-outline-primary btn-sm" onclick="closeConfirm()">Скасувати</button>
       <button class="btn btn-sm" id="confirmBtn"
         style="background:var(--red-err);color:#fff;border:none;cursor:pointer">
         🗑 Видалити
@@ -611,7 +501,7 @@ function renderTable(entries) {
     const palette = ['#1565c0','#2e7d32','#6a1b9a','#c62828','#e65100','#00695c','#37474f','#ad1457'];
     listNames.forEach((n, i) => listColors[n] = palette[i % palette.length]);
 
-    let html = `<table class="tbl" id="addrTable">
+    let html = `<table class="table table-sm table-hover align-middle tbl" id="addrTable">
     <thead><tr>
       <th style="width:40px">#</th>
       <th>Список</th>
@@ -628,7 +518,7 @@ function renderTable(entries) {
         const statusBadge = e.dynamic
             ? '<span class="badge-svc">dynamic</span>'
             : (e.disabled
-                ? '<span style="background:#f5f5f5;color:#999;padding:2px 8px;border-radius:10px;font-size:.72rem;font-weight:700">disabled</span>'
+                ? '<span style="background:#f5f5f5;color:var(--bs-secondary-color);padding:2px 8px;border-radius:10px;font-size:.72rem;font-weight:700">disabled</span>'
                 : '<span class="badge-ok">active</span>');
 
         html += `<tr data-list="${esc(e.list)}" data-addr="${esc(e.address)}" data-id="${esc(e.id)}">
@@ -641,7 +531,7 @@ function renderTable(entries) {
           <td style="font-size:.75rem;color:var(--orange-warn)">${esc(e.timeout) || '—'}</td>
           <td style="text-align:center">
             <button onclick="confirmRemove('${esc(e.id)}','${esc(e.address)}','${esc(e.list)}',${e.dynamic ? 'true' : 'false'})"
-              style="background:#fde8e8;color:#c62828;border:1px solid #f5c6c6;border-radius:5px;padding:3px 10px;cursor:pointer;font-size:.75rem;font-weight:600"
+              style="background:var(--bs-danger-bg-subtle);color:var(--bs-danger-text-emphasis);border:1px solid var(--bs-danger-border-subtle);border-radius:5px;padding:3px 10px;cursor:pointer;font-size:.75rem;font-weight:600"
               title="${e.dynamic ? 'Dynamic запис — може не видалитись якщо керується правилом' : 'Видалити'}">
               🗑${e.dynamic ? '<span style="font-size:.6rem;margin-left:2px;opacity:.6">D</span>' : ''}
             </button>

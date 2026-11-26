@@ -73,6 +73,7 @@ function parseNginxLog(string $content, int $limit = 5000000): array
     static $months = ['Jan'=>1,'Feb'=>2,'Mar'=>3,'Apr'=>4,'May'=>5,'Jun'=>6,
                       'Jul'=>7,'Aug'=>8,'Sep'=>9,'Oct'=>10,'Nov'=>11,'Dec'=>12];
 
+    $tmPrev = null; $tmBase = 0; $h = 0; $dk = '';
     $offset = 0;
     $len    = strlen($content);
     $n      = 0;
@@ -145,16 +146,21 @@ function parseNginxLog(string $content, int $limit = 5000000): array
             isset($ipScanUa[$ip]) ? $ipScanUa[$ip]++ : $ipScanUa[$ip] = 1;
         }
 
-        // Час
-        $h   = (int)substr($time, 12, 2);
+        // Час: «дд/Міс/рррр:ГГ:ХХ» повторюється для всіх рядків хвилини — рахуємо раз на хвилину
+        $tmKey = substr($time, 0, 17);
+        if ($tmKey !== $tmPrev) {
+            $tmPrev = $tmKey;
+            $h   = (int)substr($time, 12, 2);
+            $dy  = (int)substr($time, 0, 2);
+            $dmo = $months[substr($time, 3, 3)] ?? 1;
+            $dyr = (int)substr($time, 7, 4);
+            $dk  = sprintf('%04d-%02d-%02d', $dyr, $dmo, $dy);
+            $tmBase = mktime($h, (int)substr($time, 15, 2), 0, $dmo, $dy, $dyr);
+        }
         $hourCnt[$h]++;
-        $dy  = (int)substr($time, 0, 2);
-        $dmo = $months[substr($time, 3, 3)] ?? 1;
-        $dyr = (int)substr($time, 7, 4);
-        $dk  = sprintf('%04d-%02d-%02d', $dyr, $dmo, $dy);
         isset($dateCnt[$dk]) ? $dateCnt[$dk]++ : $dateCnt[$dk] = 1;
 
-        $ts = mktime($h, (int)substr($time,15,2), (int)substr($time,18,2), $dmo, $dy, $dyr);
+        $ts = $tmBase === false ? 0 : $tmBase + (int)substr($time, 18, 2);
         if ($ts) {
             if ($tsStart === PHP_INT_MAX || $ts < $tsStart) $tsStart = $ts;
             if ($ts > $tsEnd) $tsEnd = $ts;

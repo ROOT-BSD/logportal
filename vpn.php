@@ -169,16 +169,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send_
                     $proto = strtolower($row['protocol'] ?? 'ppp');
                     // badge стиль — inline нижче
                     $connTime = $row['connected_at']    ? date('d.m.Y H:i:s', (int)$row['connected_at'])    : '—';
-                    $discTime = $row['disconnected_at'] ? date('d.m.Y H:i:s', (int)$row['disconnected_at']) : '<span style="color:#16a34a;font-weight:600">● активна</span>';
+                    $discTime = $row['disconnected_at'] ? date('d.m.Y H:i:s', (int)$row['disconnected_at']) : '<span style="color:var(--bs-success-text-emphasis);font-weight:600">● активна</span>';
                     $dur      = $row['duration_sec']    ? $fmtDur((int)$row['duration_sec'])                 : '—';
                     $ip       = htmlspecialchars($row['ip_address'] ?: '—');
                     $iface    = htmlspecialchars($row['interface']  ?: '—');
                     $uname    = htmlspecialchars($row['username']);
                     $html .= "<tr><td>$n</td><td><b>$uname</b></td>";
                     $badgeStyle = match($proto) {
-                        'l2tp' => 'background:#dbeafe;color:#1e40af',
-                        'sstp' => 'background:#dcfce7;color:#166534',
-                        'ovpn' => 'background:#fef9c3;color:#854d0e',
+                        'l2tp' => 'background:#dbeafe;color:var(--bs-primary-text-emphasis)',
+                        'sstp' => 'background:#dcfce7;color:var(--bs-success-text-emphasis)',
+                        'ovpn' => 'background:#fef9c3;color:var(--bs-warning-text-emphasis)',
                         default => 'background:#f3e8ff;color:#6b21a8',
                     };
                     $html .= "<td><span style=\"display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;{$badgeStyle}\">" . strtoupper($proto) . "</span></td>";
@@ -188,7 +188,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send_
                 $html .= '<p style="color:var(--gray-mid);font-size:11px;margin-top:8px">Всього рядків: ' . count($rptRows) . '</p>';
             }
             $html .= '</div>';
-            $html .= '<div class="foot">LogPortal v2.1.0 &nbsp;|&nbsp; Автоматично сформований звіт</div>';
+            $html .= '<div class="foot">LogPortal v'.LP_VERSION.' &nbsp;|&nbsp; Автоматично сформований звіт</div>';
             $html .= '</div></body></html>';
 
             // ── Надсилаємо через SMTP ─────────────────────────────────
@@ -370,13 +370,14 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VPN Статистика — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'vpn', $sid); ?>
+<body class="bg-body-tertiary">
+<?php renderNav($user, 'vpn', $sid); ?>
 <main class="main-content"><div class="container">
 
 <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
@@ -384,21 +385,20 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
     <h1 class="page-title">🔐 VPN Статистика</h1>
     <div class="page-subtitle">Сесії · Користувачі · Активність
       <?php if ($srv): ?>
-      &nbsp;·&nbsp;<span style="background:#e3f2fd;color:#1565c0;padding:2px 10px;border-radius:10px;font-size:.78rem;font-weight:600">🖥 <?= htmlspecialchars($srv['name']) ?></span>
+      &nbsp;·&nbsp;<span class="badge badge-blue">🖥 <?= htmlspecialchars($srv['name']) ?></span>
       <?php endif; ?>
     </div>
   </div>
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <?php if ((int)$stat['total_sessions'] > 0): ?>
     <a href="vpn.php<?= $sidQ ?>&export=csv&user=<?= urlencode($filterUser) ?>&proto=<?= urlencode($filterProto) ?>&from=<?= urlencode($filterFrom) ?>&to=<?= urlencode($filterTo) ?>"
-       style="background:var(--white);border:1px solid var(--gray-border);padding:7px 16px;border-radius:6px;font-size:.82rem;font-weight:600;color:var(--blue-dark);text-decoration:none">⬇ CSV</a>
+       class="btn btn-outline-secondary btn-sm">⬇ CSV</a>
     <?php if ($sid): ?>
-    <button onclick="document.getElementById('email-modal').style.display='flex'"
-      style="background:#e8f0fe;border:1px solid #90b4f8;padding:7px 16px;border-radius:6px;font-size:.82rem;font-weight:600;color:#1a56db;cursor:pointer">📧 Надіслати звіт</button>
+    <button type="button" class="btn btn-outline-primary btn-sm" onclick="document.getElementById('email-modal').style.display='flex'">📧 Надіслати звіт</button>
     <form method="post" onsubmit="return confirm('Видалити всі VPN сесії для цього сервера?')">
       <input type="hidden" name="action" value="clear_sessions">
       <input type="hidden" name="sid" value="<?= $sid ?>">
-      <button type="submit" style="background:#fde8e8;border:1px solid #ef9a9a;padding:7px 16px;border-radius:6px;font-size:.82rem;font-weight:600;color:#c62828;cursor:pointer">🗑 Очистити БД</button>
+      <button type="submit" class="btn btn-outline-danger btn-sm">🗑 Очистити БД</button>
     </form>
     <?php endif; ?>
     <?php endif; ?>
@@ -409,7 +409,7 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
 <div class="srv-select">
   <label style="font-weight:600;font-size:.85rem">🔶 Mikrotik:</label>
   <form method="get" style="display:flex;gap:8px;align-items:center">
-    <select name="sid" onchange="this.form.submit()">
+    <select name="sid" class="form-select w-auto" onchange="this.form.submit()">
       <option value="">— всі сервери —</option>
       <?php foreach ($servers as $s): ?>
       <option value="<?= $s['id'] ?>" <?= $s['id']==$sid?'selected':'' ?>><?= htmlspecialchars($s['name']) ?></option>
@@ -419,8 +419,8 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
 </div>
 
 <?php if (isset($_GET['cleared'])): ?>
-<div style="background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;padding:12px 18px;border-radius:8px;margin-bottom:16px;font-size:.85rem">
-  ✅ VPN сесії очищено. Тепер <a href="logs.php<?= $sidQ ?>" style="color:#1b5e20;font-weight:600">виконайте повторний аналіз логів</a> — IP адреси запишуться правильно.
+<div style="background:var(--bs-success-bg-subtle);border:1px solid var(--bs-success-border-subtle);color:var(--bs-success-text-emphasis);padding:12px 18px;border-radius:8px;margin-bottom:16px;font-size:.85rem">
+  ✅ VPN сесії очищено. Тепер <a href="logs.php<?= $sidQ ?>" style="color:var(--bs-success-text-emphasis);font-weight:600">виконайте повторний аналіз логів</a> — IP адреси запишуться правильно.
 </div>
 <?php endif; ?>
 <?php if ((int)$stat['total_sessions'] === 0): ?>
@@ -435,7 +435,7 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
 <div class="vpn-grid">
   <div class="vpn-card blue">
     <div class="vpn-title">Всього сесій</div>
-    <div class="vpn-val" style="color:#1565c0"><?= number_format((int)$stat['total_sessions']) ?></div>
+    <div class="vpn-val" style="color:var(--bs-primary-text-emphasis)"><?= number_format((int)$stat['total_sessions']) ?></div>
     <div class="vpn-sub"><?= count($protos) ?> протоколів</div>
   </div>
   <div class="vpn-card green">
@@ -492,7 +492,7 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
       <div style="display:flex;justify-content:space-between;font-size:.78rem;margin-bottom:2px">
         <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:<?= $col ?>;margin-right:5px;vertical-align:middle"></span>
         <strong><?= strtoupper(htmlspecialchars($pr['protocol'])) ?></strong></span>
-        <span style="color:var(--gray-mid)"><?= number_format($pr['cnt']) ?> <span style="color:#bbb">(<?= $pct ?>%)</span></span>
+        <span style="color:var(--gray-mid)"><?= number_format($pr['cnt']) ?> <span style="color:var(--bs-tertiary-color)">(<?= $pct ?>%)</span></span>
       </div>
       <div class="mini-bar-wrap"><div class="mini-bar" style="width:<?= $pct ?>%;background:<?= $col ?>"></div></div>
     </div>
@@ -520,7 +520,7 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
 
 <!-- ── Топ користувачів ── -->
 <div class="section-title">👤 Топ користувачів</div>
-<table class="tbl">
+<table class="table table-sm table-hover align-middle tbl">
   <thead><tr>
     <th>Користувач</th><th>Сесій</th><th>Загальний час</th>
     <th>Середня сесія</th><th>Унікальних IP</th><th>Протоколи</th><th>Остання активність</th>
@@ -554,7 +554,7 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
 
 <!-- ── Топ IP ── -->
 <div class="section-title">🌐 Топ IP-адрес</div>
-<table class="tbl">
+<table class="table table-sm table-hover align-middle tbl">
   <thead><tr>
     <th>IP-адреса</th><th>Тип</th><th>Сесій</th><th>Користувачів</th><th>Остання активність</th>
   </tr></thead>
@@ -617,7 +617,7 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
   <?php endif; ?>
 </form>
 
-<table class="tbl">
+<table class="table table-sm table-hover align-middle tbl">
   <thead><tr>
     <th>#</th><th>Користувач</th><th>Протокол</th><th>IP-адреса</th>
     <th>Підключення</th><th>Відключення</th><th>Тривалість</th><th>Інтерфейс</th>
@@ -631,7 +631,7 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
     $col = $protoColors[strtolower($s['protocol'])] ?? '#607D8B';
   ?>
   <tr <?= $isActive ? 'class="row-warn"' : '' ?>>
-    <td style="color:#bbb;font-size:.7rem"><?= $offset+$i+1 ?></td>
+    <td style="color:var(--bs-tertiary-color);font-size:.7rem"><?= $offset+$i+1 ?></td>
     <td>
       <a href="vpn.php<?= $sidQ ?>&user=<?= urlencode($s['username']) ?>" style="color:var(--blue-main);font-weight:600">
         <?= htmlspecialchars($s['username']) ?>
@@ -668,62 +668,59 @@ function fmtTs(?int $ts): string { return $ts ? date('d.m.Y H:i', $ts) : '—'; 
 <?php endif; ?>
 
 <?php if (!empty($mailOk)): ?>
-<div style="background:#dcfce7;border:1px solid #86efac;border-radius:8px;padding:12px 18px;margin:0 0 16px;color:#166534;font-size:.88rem">
+<div style="background:#dcfce7;border:1px solid #86efac;border-radius:8px;padding:12px 18px;margin:0 0 16px;color:var(--bs-success-text-emphasis);font-size:.88rem">
   ✅ <?= htmlspecialchars($mailOk) ?>
 </div>
 <?php endif; ?>
 <?php if (!empty($mailErr)): ?>
-<div style="background:#fee2e2;border:1px solid #fca5a5;border-radius:8px;padding:12px 18px;margin:0 0 16px;color:#991b1b;font-size:.88rem">
+<div style="background:#fee2e2;border:1px solid #fca5a5;border-radius:8px;padding:12px 18px;margin:0 0 16px;color:var(--bs-danger-text-emphasis);font-size:.88rem">
   ❌ <?= htmlspecialchars($mailErr) ?>
 </div>
 <?php endif; ?>
 
 <!-- ── Email Modal ──────────────────────────────────────────────────────── -->
-<div id="email-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;align-items:center;justify-content:center">
-  <div style="background:var(--white);border-radius:12px;box-shadow:0 8px 40px rgba(0,0,0,.22);width:100%;max-width:480px;padding:28px 32px;position:relative">
-    <button onclick="document.getElementById('email-modal').style.display='none'"
-      style="position:absolute;top:14px;right:18px;background:none;border:none;font-size:1.4rem;cursor:pointer;color:var(--gray-mid)">×</button>
-    <h3 style="margin:0 0 18px;font-size:1.05rem;color:var(--blue-dark)">📧 Надіслати VPN-звіт на пошту</h3>
+<div id="email-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1055;align-items:center;justify-content:center">
+  <div class="mini-modal-box position-relative" style="max-width:480px">
+    <button type="button" class="btn-close position-absolute top-0 end-0 m-3" aria-label="Закрити" onclick="document.getElementById('email-modal').style.display='none'"></button>
+    <h3 class="mini-modal-title">📧 Надіслати VPN-звіт на пошту</h3>
     <form method="post">
       <input type="hidden" name="action" value="send_email">
       <input type="hidden" name="sid" value="<?= $sid ?>">
       <div style="display:grid;gap:12px">
-        <label style="font-size:.83rem;font-weight:600;color:#444">
+        <label class="form-label mb-0">
           Отримувач (email) *
           <input type="email" name="mail_to" required
             value="<?= htmlspecialchars($_POST['mail_to'] ?? '') ?>"
             placeholder="admin@example.com"
-            style="display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:.88rem;box-sizing:border-box">
+            class="form-control mt-1">
         </label>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <label style="font-size:.83rem;font-weight:600;color:#444">
+          <label class="form-label mb-0">
             Дата від *
             <input type="date" name="mail_date_from" required
               value="<?= htmlspecialchars($_POST['mail_date_from'] ?? date('Y-m-d', strtotime('-7 days'))) ?>"
-              style="display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:.88rem;box-sizing:border-box">
+              class="form-control mt-1">
           </label>
-          <label style="font-size:.83rem;font-weight:600;color:#444">
+          <label class="form-label mb-0">
             Дата до *
             <input type="date" name="mail_date_to" required
               value="<?= htmlspecialchars($_POST['mail_date_to'] ?? date('Y-m-d')) ?>"
-              style="display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:.88rem;box-sizing:border-box">
+              class="form-control mt-1">
           </label>
         </div>
-        <label style="font-size:.83rem;font-weight:600;color:#444">
+        <label class="form-label mb-0">
           Відправник (необов'язково)
           <input type="email" name="mail_from"
             value="<?= htmlspecialchars($_POST['mail_from'] ?? '') ?>"
             placeholder="logportal@example.com (з налаштувань SMTP)"
-            style="display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:.88rem;box-sizing:border-box">
+            class="form-control mt-1">
         </label>
-        <p style="margin:0;font-size:.78rem;color:var(--gray-mid)">
-          SMTP-сервер налаштовується в розділі <a href="admin.php" style="color:#1a56db">Адмін → Налаштування</a>.
+        <p class="form-text m-0">
+          SMTP-сервер налаштовується в розділі <a href="admin.php">Адмін → Налаштування</a>.
         </p>
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px">
-          <button type="button" onclick="document.getElementById('email-modal').style.display='none'"
-            style="padding:8px 18px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;cursor:pointer;font-size:.85rem">Скасувати</button>
-          <button type="submit"
-            style="padding:8px 22px;background:#1F4E79;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer;font-size:.85rem">📤 Надіслати</button>
+          <button type="button" class="btn btn-outline-secondary" onclick="document.getElementById('email-modal').style.display='none'">Скасувати</button>
+          <button type="submit" class="btn btn-primary">Надіслати</button>
         </div>
       </div>
     </form>

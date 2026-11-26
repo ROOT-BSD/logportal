@@ -86,3 +86,19 @@ function doRegister(string $u, string $p, string $p2, string $email): string {
            ->execute([$u, password_hash($p, PASSWORD_DEFAULT), $email ?: null]);
     return '';
 }
+
+/* ── CSRF ── токен сесії для POST-форм (адмін-панель) */
+function csrfToken(): string {
+    startSess();
+    if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
+    return $_SESSION['csrf'];
+}
+
+function csrfField(): string {
+    return '<input type="hidden" name="csrf" value="' . htmlspecialchars(csrfToken()) . '">';
+}
+
+function csrfValid(): bool {
+    $t = $_POST['csrf'] ?? '';
+    return is_string($t) && $t !== '' && hash_equals(csrfToken(), $t);
+}

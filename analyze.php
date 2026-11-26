@@ -12,7 +12,7 @@ sendSecurityHeaders();
 
 // Збільшуємо ліміти для читання великих лог файлів
 @set_time_limit(300);
-@ini_set('memory_limit', '512M');
+@ini_set('memory_limit', '1024M');   // журнал у пам'яті один раз + агрегати; 300 МБ maillog ≈ 450 МБ
 
 $user = currentUser();
 $db   = getDB();
@@ -72,7 +72,7 @@ if (!$conn['success']) {
             }
         }
         // Якщо allRaw порожній — показуємо raw вивід /log print для діагностики
-        if (empty(trim($allRaw))) {
+        if ((strspn($allRaw, " \t\r\n") === strlen($allRaw))) {
             $rawDebug = sshExecMikrotik($conn, '/log print');
             if (empty($mtDebugLines) && !empty(trim($rawDebug))) {
                 $allLines = array_filter(array_map('rtrim', explode("\n", $rawDebug)));
@@ -81,33 +81,21 @@ if (!$conn['success']) {
             $err = "Mikrotik: /log print повернув порожній результат. Перевірте права користувача (потрібно: read).";
         }
     } else {
-        // ── Linux: стандартне читання через bash ──
-        foreach ($files as $file) {
-            $isGz = str_ends_with(strtolower($file), '.gz');
-            if ($isGz) {
-                $zcatBin = trim(sshExec($conn, 'which zcat 2>/dev/null || which gzip 2>/dev/null'));
-                if (empty($zcatBin)) { $fileErrors[] = "zcat не знайдено для: " . basename($file); continue; }
-                $zcmd = str_ends_with($zcatBin, 'gzip') ? 'gzip -dc' : 'zcat';
-                $raw  = sshExec($conn, "$zcmd " . escapeshellarg($file) . " 2>/dev/null");
-            } else {
-                $sz  = (int)trim(sshExec($conn, "wc -c " . escapeshellarg($file) . " 2>/dev/null | awk '{print \$1}'"));
-                $hasDateFilter = ($tsFrom > 0 || $tsTo < PHP_INT_MAX);
-                if ($sz > 209715200 && !$hasDateFilter) {
-                    $raw = sshExec($conn, "tail -n 2000000 " . escapeshellarg($file) . " 2>/dev/null");
-                } else {
-                    $raw = sshExec($conn, "cat " . escapeshellarg($file) . " 2>/dev/null");
-                }
-            }
-            if (empty(trim($raw))) { $fileErrors[] = "Порожній або недоступний: " . basename($file); continue; }
-            $allRaw .= $raw . "\n";
-            $parsedFiles[] = basename($file);
-            unset($raw);
+        // ── Linux: усі файли одним SSH-викликом, стиснуто ──
+        // Файл > 200 МБ без фільтра дат — лише останні 2 млн рядків
+        $hasDateFilter = ($tsFrom > 0 || $tsTo < PHP_INT_MAX);
+        $rd = sshReadConcat($conn, $files, $hasDateFilter ? 0 : 209715200);
+        $allRaw = $rd['text'];
+        unset($rd['text']);
+        foreach ($rd['sizes'] as $file => $sz) {
+            if ($sz > 0) $parsedFiles[] = basename($file);
+            else         $fileErrors[]  = "Порожній або недоступний: " . basename($file);
         }
         if ($fileErrors && empty($parsedFiles)) $err = implode('; ', $fileErrors);
-        elseif (empty(trim($allRaw)))           $err = "Усі вибрані файли порожні або недоступні";
+        elseif ((strspn($allRaw, " \t\r\n") === strlen($allRaw)))           $err = "Усі вибрані файли порожні або недоступні";
     }
 
-    if (!$err && !empty(trim($allRaw))) {
+    if (!$err && !(strspn($allRaw, " \t\r\n") === strlen($allRaw))) {
         // Для Mikrotik тип завжди mikrotik; для інших — авто-детект
         $logType  = $isMt ? 'mikrotik' : detectLogType($allRaw);
         $hintYear = 0;
@@ -121,7 +109,7 @@ if (!$conn['success']) {
             $allRaw = filterByDate($allRaw, $logType, $tsFrom, $tsTo, $hintYear);
         }
         if ($logType === 'postfix') {
-            $stats = parsePostfixLog($allRaw, 5000000, $hintYear);
+            $stats = parsePostfixLog($allRaw, 5000000, $hintYear, false);   // без списку листів — лише агрегати
         } elseif ($logType === 'bind') {
             $stats = parseBindLog($allRaw);
         } elseif ($logType === 'mikrotik') {
@@ -188,15 +176,16 @@ function bar(int $v, int $max, string $clr='var(--blue-main),var(--blue-light)')
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Аналіз: <?= htmlspecialchars(implode(', ', array_map('basename', $files))) ?> — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
+<body class="bg-body-tertiary">
 <div class="page-wrap">
 
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'logs', $sid); ?>
+<?php renderNav($user, 'logs', $sid); ?>
 <div class="breadcrumbs"><div class="container">
   <a href="servers.php">Сервери</a><span class="bc-sep">›</span>
   <a href="logs.php?sid=<?= $sid ?>"><?= htmlspecialchars($srv['name']) ?></a><span class="bc-sep">›</span>
@@ -220,17 +209,17 @@ function bar(int $v, int $max, string $clr='var(--blue-main),var(--blue-light)')
     </div>
   </div>
   <div class="flex gap-2">
-    <a href="logs.php?sid=<?= $sid ?>" class="btn btn-outline btn-sm">← Назад</a>
+    <a href="logs.php?sid=<?= $sid ?>" class="btn btn-outline-primary btn-sm">← Назад</a>
     <a href="<?= htmlspecialchars($_SERVER['REQUEST_URI']) ?>" class="btn btn-primary btn-sm">🔄 Оновити</a>
     <?php if ($isMt ?? false): ?>
     <a href="address_list.php?sid=<?= $sid ?>" class="btn btn-sm" style="background:#e65100;color:#fff;border:none">📋 Address List</a>
     <?php endif; ?>
-    <button onclick="saveReport()" class="btn btn-sm" style="background:#2e7d32;color:#fff;border:none;cursor:pointer" title="Зберегти як автономний HTML файл">💾 Зберегти звіт</button>
+    <button onclick="saveReport()" class="btn btn-sm btn-success" title="Зберегти як автономний HTML файл">💾 Зберегти звіт</button>
   </div>
 </div>
 
 <?php if ($err): ?>
-  <div class="alert alert-error">
+  <div class="alert alert-danger">
     <span class="alert-icon">✕</span>
     <div><strong>Помилка</strong><br><?= htmlspecialchars($err) ?></div>
   </div>
@@ -247,7 +236,7 @@ function bar(int $v, int $max, string $clr='var(--blue-main),var(--blue-light)')
   </div>
   <?php if ($logType === 'mikrotik'): ?>
   <div class="card" style="border-left:4px solid var(--orange-warn);margin-bottom:16px">
-    <div class="card-header" style="background:#fff8f0">
+    <div class="card-header" style="background:var(--bs-warning-bg-subtle)">
       <div class="card-header-title" style="color:var(--orange-warn)">🔍 Вивід RouterOS (діагностика)</div>
     </div>
     <div class="card-body">
@@ -262,7 +251,7 @@ function bar(int $v, int $max, string $clr='var(--blue-main),var(--blue-light)')
         &bull; <code>mar/09 14:23:01 firewall,info ...</code><br>
         &bull; <code>14:23:01 firewall,info ...</code><br>
         &bull; <code>2026-03-09 14:23:01 router firewall,info ...</code>
-        <div style="margin-top:10px;padding:8px 12px;background:#fff3e0;border-radius:6px;color:#7c4400">
+        <div style="margin-top:10px;padding:8px 12px;background:var(--bs-warning-bg-subtle);border-radius:6px;color:var(--bs-warning-text-emphasis)">
           <strong>Якщо бачите помилку RouterOS вище:</strong> команда передається неправильно.<br>
           Спробуйте в RouterOS Terminal вручну: <code>/log print</code>
         </div>
@@ -308,7 +297,7 @@ $s = $stats; ?>
   </div>
   <div class="stat-card" style="border-top-color:#8B0000">
     <div class="stat-label">Повернуто</div>
-    <div class="stat-value" style="color:#8B0000"><?= number_format($s['bounced']) ?></div>
+    <div class="stat-value" style="color:var(--bs-danger-text-emphasis)"><?= number_format($s['bounced']) ?></div>
     <div class="stat-sub">bounce / NDR</div>
   </div>
   <div class="stat-card">
@@ -334,7 +323,7 @@ $s = $stats; ?>
   <div class="card-header"><div class="card-header-title"><div class="section-head-icon">📅</div> Активність по датах</div></div>
   <div class="card-body" style="padding:0">
     <div style="overflow-x:auto;max-height:340px;overflow-y:auto">
-    <table class="date-table">
+    <table class="table table-sm table-hover align-middle date-table">
       <thead><tr><th>Дата</th><th>Рядків</th><th>Розподіл</th></tr></thead>
       <tbody>
       <?php
@@ -410,7 +399,7 @@ $s = $stats; ?>
 <?php if ($s['rejected']>0): ?>
 <div class="grid-2 mb-4">
   <div class="card" style="border-top:3px solid var(--red-err)">
-    <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
+    <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
       <div class="card-header-title" style="color:var(--red-err)">
         <div class="section-head-icon" style="background:var(--red-err)">✕</div>
         Причини відхилень (<?= number_format($s['rejected']) ?>)
@@ -427,7 +416,7 @@ $s = $stats; ?>
     </div>
   </div>
   <div class="card" style="border-top:3px solid var(--red-err)">
-    <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
+    <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
       <div class="card-header-title" style="color:var(--red-err)">
         <div class="section-head-icon" style="background:var(--red-err)">🌐</div>
         IP що відхилено
@@ -446,7 +435,7 @@ $s = $stats; ?>
 </div>
 <?php if ($s['reject_from']): ?>
 <div class="mb-4"><div class="card" style="border-top:3px solid var(--red-err)">
-  <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
+  <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
     <div class="card-header-title" style="color:var(--red-err)">
       <div class="section-head-icon" style="background:var(--red-err)">✉</div>
       Відправники яких відхилено
@@ -517,9 +506,9 @@ $s = $stats; ?>
 </div>
 <?php endif; ?>
 
-<?php if (!empty($s['messages'])): ?>
+<?php if (!empty($s['messages_count'])): ?>
 <div class="alert" style="background:var(--green-light);border-left:4px solid var(--green-ok);display:flex;align-items:center;justify-content:space-between;gap:16px">
-  <span>✉ Знайдено <strong><?= number_format(count($s['messages'])) ?></strong> повідомлень у черзі Postfix</span>
+  <span>✉ Знайдено <strong><?= number_format($s['messages_count']) ?></strong> повідомлень у черзі Postfix</span>
   <a href="mail_search.php?sid=<?= $sid ?>&<?= htmlspecialchars(http_build_query(['files' => $files, 'date_from' => $dateFrom, 'date_to' => $dateTo])) ?>"
      class="btn btn-sm" style="background:var(--green-ok);color:#fff;border:none;white-space:nowrap">
     🔍 Пошук повідомлень →
@@ -569,12 +558,12 @@ $maxHr = max($s['hours']); ?>
   </div>
   <div class="stat-card" style="border-top-color:#8B0000">
     <div class="stat-label">SQLi атаки</div>
-    <div class="stat-value" style="color:#8B0000"><?= number_format($s['sqli_total']) ?></div>
+    <div class="stat-value" style="color:var(--bs-danger-text-emphasis)"><?= number_format($s['sqli_total']) ?></div>
     <div class="stat-sub"><?= count($s['sqli_by_ip']) ?> унікальних IP</div>
   </div>
-  <div class="stat-card" style="border-top-color:#b5460f">
+  <div class="stat-card" style="border-top-color:var(--bs-warning-text-emphasis)">
     <div class="stat-label">XSS атаки</div>
-    <div class="stat-value" style="color:#b5460f"><?= number_format($s['xss_total']) ?></div>
+    <div class="stat-value" style="color:var(--bs-warning-text-emphasis)"><?= number_format($s['xss_total']) ?></div>
     <div class="stat-sub"><?= count($s['xss_by_ip']) ?> унікальних IP</div>
   </div>
 </div>
@@ -585,7 +574,7 @@ $maxHr = max($s['hours']); ?>
   <div class="card-header"><div class="card-header-title"><div class="section-head-icon">📅</div> Запити по датах</div></div>
   <div class="card-body" style="padding:0">
     <div style="overflow-x:auto;max-height:340px;overflow-y:auto">
-    <table class="date-table">
+    <table class="table table-sm table-hover align-middle date-table">
       <thead><tr><th>Дата</th><th>Запитів</th><th>2xx</th><th>4xx</th><th>5xx</th><th>Розподіл</th></tr></thead>
       <tbody>
       <?php
@@ -628,7 +617,7 @@ $maxHr = max($s['hours']); ?>
           </div>
         <?php endforeach; ?>
       </div>
-      <div style="overflow-x:auto"><table class="data-table">
+      <div style="overflow-x:auto"><table class="table table-sm table-hover align-middle data-table">
         <thead><tr><th>Код</th><th>К-сть</th><th>%</th></tr></thead>
         <tbody>
           <?php foreach (array_slice($s['statuses'],0,12,true) as $code=>$cnt): ?>
@@ -689,7 +678,7 @@ $maxHr = max($s['hours']); ?>
 <div class="grid-2 mb-4">
   <div class="card">
     <div class="card-header"><div class="card-header-title"><div class="section-head-icon">📦</div> Трафік по IP</div></div>
-    <div class="card-body"><div style="overflow-x:auto"><table class="data-table">
+    <div class="card-body"><div style="overflow-x:auto"><table class="table table-sm table-hover align-middle data-table">
       <thead><tr><th>#</th><th>IP</th><th>Байти</th></tr></thead>
       <tbody>
         <?php $i=1; foreach ($s['bw_by_ip'] as $ip=>$b): ?>
@@ -721,8 +710,8 @@ $maxHr = max($s['hours']); ?>
 <?php if ($s['sqli_total']>0||$s['xss_total']>0): ?>
 <div class="grid-2 mb-4">
   <div class="card" style="border-top:3px solid #8B0000">
-    <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
-      <div class="card-header-title" style="color:#8B0000">
+    <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
+      <div class="card-header-title" style="color:var(--bs-danger-text-emphasis)">
         <div class="section-head-icon" style="background:#8B0000">💉</div>
         SQL Injection — <?= number_format($s['sqli_total']) ?>
       </div>
@@ -746,7 +735,7 @@ $maxHr = max($s['hours']); ?>
         <?php endforeach; endif; ?>
       <?php if ($s['sqli_hits']): ?>
         <div class="sec-label">Останні запити</div>
-        <div class="attack-hits"><table class="data-table">
+        <div class="attack-hits"><table class="table table-sm table-hover align-middle data-table">
           <thead><tr><th>IP</th><th>M</th><th>URL</th><th>Тип</th><th>St</th></tr></thead>
           <tbody>
             <?php foreach ($s['sqli_hits'] as [$ip,$time,$method,$uri,$status,$type]): ?>
@@ -754,7 +743,7 @@ $maxHr = max($s['hours']); ?>
               <td class="mono"><?= htmlspecialchars($ip) ?></td>
               <td><span class="badge badge-info"><?= htmlspecialchars($method) ?></span></td>
               <td class="mono" style="font-size:.72rem;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<?= htmlspecialchars($uri) ?>"><?= htmlspecialchars(substr($uri,0,55)) ?></td>
-              <td style="font-size:.72rem;color:#8B0000;font-weight:600"><?= htmlspecialchars($type) ?></td>
+              <td style="font-size:.72rem;color:var(--bs-danger-text-emphasis);font-weight:600"><?= htmlspecialchars($type) ?></td>
               <td><?= statusBadge($status) ?></td>
             </tr>
             <?php endforeach; ?>
@@ -764,8 +753,8 @@ $maxHr = max($s['hours']); ?>
     </div>
   </div>
   <div class="card" style="border-top:3px solid #b5460f">
-    <div class="card-header" style="background:#fff8f0;border-bottom-color:#ffd6b3">
-      <div class="card-header-title" style="color:#b5460f">
+    <div class="card-header" style="background:var(--bs-warning-bg-subtle);border-bottom-color:var(--bs-warning-border-subtle)">
+      <div class="card-header-title" style="color:var(--bs-warning-text-emphasis)">
         <div class="section-head-icon" style="background:#b5460f">⚡</div>
         Cross-Site Scripting — <?= number_format($s['xss_total']) ?>
       </div>
@@ -789,7 +778,7 @@ $maxHr = max($s['hours']); ?>
         <?php endforeach; endif; ?>
       <?php if ($s['xss_hits']): ?>
         <div class="sec-label">Останні запити</div>
-        <div class="attack-hits"><table class="data-table">
+        <div class="attack-hits"><table class="table table-sm table-hover align-middle data-table">
           <thead><tr><th>IP</th><th>M</th><th>URL</th><th>Тип</th><th>St</th></tr></thead>
           <tbody>
             <?php foreach ($s['xss_hits'] as [$ip,$time,$method,$uri,$status,$type]): ?>
@@ -797,7 +786,7 @@ $maxHr = max($s['hours']); ?>
               <td class="mono"><?= htmlspecialchars($ip) ?></td>
               <td><span class="badge badge-info"><?= htmlspecialchars($method) ?></span></td>
               <td class="mono" style="font-size:.72rem;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<?= htmlspecialchars($uri) ?>"><?= htmlspecialchars(substr($uri,0,55)) ?></td>
-              <td style="font-size:.72rem;color:#b5460f;font-weight:600"><?= htmlspecialchars($type) ?></td>
+              <td style="font-size:.72rem;color:var(--bs-warning-text-emphasis);font-weight:600"><?= htmlspecialchars($type) ?></td>
               <td><?= statusBadge($status) ?></td>
             </tr>
             <?php endforeach; ?>
@@ -810,8 +799,8 @@ $maxHr = max($s['hours']); ?>
 
 <?php if ($s['attack_top_ips']): $mx=max($s['attack_top_ips']); ?>
 <div class="card mb-4" style="border-top:3px solid #8B0000">
-  <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
-    <div class="card-header-title" style="color:#8B0000">
+  <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
+    <div class="card-header-title" style="color:var(--bs-danger-text-emphasis)">
       <div class="section-head-icon" style="background:#8B0000">🎯</div>
       Топ атакуючих IP (SQLi + XSS)
     </div>
@@ -823,8 +812,8 @@ $maxHr = max($s['hours']); ?>
       <div style="font-family:var(--font-mono);font-size:.78rem;min-width:130px"><?= htmlspecialchars($ip) ?></div>
       <?= bar($cnt,$mx,'#8B0000,#c0392b') ?>
       <div style="display:flex;gap:6px;white-space:nowrap">
-        <?php if ($si): ?><span class="badge" style="background:#fdf0f0;color:#8B0000">💉 <?= $si ?></span><?php endif; ?>
-        <?php if ($xi): ?><span class="badge" style="background:#fff8f0;color:#b5460f">⚡ <?= $xi ?></span><?php endif; ?>
+        <?php if ($si): ?><span class="badge" style="background:var(--bs-danger-bg-subtle);color:var(--bs-danger-text-emphasis)">💉 <?= $si ?></span><?php endif; ?>
+        <?php if ($xi): ?><span class="badge" style="background:var(--bs-warning-bg-subtle);color:var(--bs-warning-text-emphasis)">⚡ <?= $xi ?></span><?php endif; ?>
       </div>
     </div>
     <?php endforeach; ?>
@@ -835,7 +824,7 @@ $maxHr = max($s['hours']); ?>
 
 <?php if (($s['parse_errors'] ?? 0) > 0 || ($s['tls_probes'] ?? 0) > 0 || ($s['binary_lines'] ?? 0) > 0): ?>
 <div class="card mb-4" style="border-top:3px solid var(--orange-warn)">
-  <div class="card-header" style="background:#fff8f0;border-bottom-color:#ffe0b2">
+  <div class="card-header" style="background:var(--bs-warning-bg-subtle);border-bottom-color:var(--bs-warning-border-subtle)">
     <div class="card-header-title" style="color:var(--orange-warn)">
       <div class="section-head-icon" style="background:#e65100">⚠</div>
       Некоректні рядки в лог-файлі
@@ -845,18 +834,18 @@ $maxHr = max($s['hours']); ?>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:<?= (($s['tls_probes']??0)>0) ? '16' : '0' ?>px">
 
       <?php if (($s['tls_probes'] ?? 0) > 0): ?>
-      <div style="background:#fff3e0;border:1px solid #ffcc80;border-radius:8px;padding:12px 16px">
+      <div style="background:var(--bs-warning-bg-subtle);border:1px solid var(--bs-warning-border-subtle);border-radius:8px;padding:12px 16px">
         <div style="font-size:1.3rem;font-weight:800;color:var(--orange-warn)"><?= number_format($s['tls_probes']) ?></div>
         <div style="font-size:.78rem;font-weight:600;color:var(--orange-warn);margin-top:2px">🔒 TLS Handshake</div>
-        <div style="font-size:.72rem;color:#a0522d;margin-top:4px">HTTPS-запити на HTTP порт.<br>Налаштуйте redirect 80→443.</div>
+        <div style="font-size:.72rem;color:var(--bs-warning-text-emphasis);margin-top:4px">HTTPS-запити на HTTP порт.<br>Налаштуйте redirect 80→443.</div>
       </div>
       <?php endif; ?>
 
       <?php if (($s['binary_lines'] ?? 0) > 0): ?>
       <div style="background:#fce4ec;border:1px solid #f48fb1;border-radius:8px;padding:12px 16px">
-        <div style="font-size:1.3rem;font-weight:800;color:#c62828"><?= number_format($s['binary_lines']) ?></div>
-        <div style="font-size:.78rem;font-weight:600;color:#c62828;margin-top:2px">⬛ Бінарні рядки</div>
-        <div style="font-size:.72rem;color:#7b1a1a;margin-top:4px">Нечитабельні байти.<br>Можливо сканери або атаки.</div>
+        <div style="font-size:1.3rem;font-weight:800;color:var(--bs-danger-text-emphasis)"><?= number_format($s['binary_lines']) ?></div>
+        <div style="font-size:.78rem;font-weight:600;color:var(--bs-danger-text-emphasis);margin-top:2px">⬛ Бінарні рядки</div>
+        <div style="font-size:.72rem;color:var(--bs-danger-text-emphasis);margin-top:4px">Нечитабельні байти.<br>Можливо сканери або атаки.</div>
       </div>
       <?php endif; ?>
 
@@ -897,7 +886,7 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
   </div>
   <div class="stat-card" style="border-top-color:#8B0000">
     <div class="stat-label">FW Заблоковано</div>
-    <div class="stat-value" style="color:#8B0000"><?= number_format($s['fw_dropped'] + $s['fw_rejected']) ?></div>
+    <div class="stat-value" style="color:var(--bs-danger-text-emphasis)"><?= number_format($s['fw_dropped'] + $s['fw_rejected']) ?></div>
     <div class="stat-sub">drop: <?= number_format($s['fw_dropped']) ?> · reject: <?= number_format($s['fw_rejected']) ?></div>
   </div>
   <div class="stat-card green">
@@ -930,7 +919,7 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
   <?php if (!empty($s['crit_events'])): ?>
   <div class="stat-card" style="border-top-color:#8B0000">
     <div class="stat-label">Критичні події</div>
-    <div class="stat-value" style="color:#8B0000"><?= count($s['crit_events']) ?></div>
+    <div class="stat-value" style="color:var(--bs-danger-text-emphasis)"><?= count($s['crit_events']) ?></div>
     <div class="stat-sub">reboot / voltage / power</div>
   </div>
   <?php endif; ?>
@@ -947,7 +936,7 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
   <div class="card-header"><div class="card-header-title"><div class="section-head-icon">📅</div> Активність по датах</div></div>
   <div class="card-body" style="padding:0">
     <div style="overflow-x:auto;max-height:340px;overflow-y:auto">
-    <table class="date-table">
+    <table class="table table-sm table-hover align-middle date-table">
       <thead><tr><th>Дата</th><th>Подій</th><th>Розподіл</th></tr></thead>
       <tbody>
       <?php $maxDay=max($s['days']);
@@ -1006,8 +995,8 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
 <!-- ═══ MIKROTIK: Firewall ═══ -->
 <?php if ($fwTotal > 0): ?>
 <div class="card mb-4" style="border-top:3px solid #8B0000">
-  <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
-    <div class="card-header-title" style="color:#8B0000">
+  <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
+    <div class="card-header-title" style="color:var(--bs-danger-text-emphasis)">
       <div class="section-head-icon" style="background:#8B0000">🔥</div>
       Firewall — <?= number_format($fwTotal) ?> подій
     </div>
@@ -1083,7 +1072,7 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
     <?php if (!empty($s['fw_hits'])): ?>
     <div class="sec-label" style="margin-top:16px">Останні firewall події</div>
     <div style="overflow-x:auto;max-height:280px;overflow-y:auto">
-    <table class="data-table">
+    <table class="table table-sm table-hover align-middle data-table">
       <thead><tr><th>Час</th><th>Дія</th><th>Chain</th><th>Src IP</th><th>Dst IP</th><th>Proto</th><th>Port</th></tr></thead>
       <tbody>
       <?php foreach (array_reverse($s['fw_hits']) as $hit):
@@ -1112,7 +1101,7 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
 <div class="grid-2 mb-4">
   <?php if (!empty($s['login_fail'])): ?>
   <div class="card" style="border-top:3px solid var(--orange-warn)">
-    <div class="card-header" style="background:#fff8f0;border-bottom-color:#ffe0b2">
+    <div class="card-header" style="background:var(--bs-warning-bg-subtle);border-bottom-color:var(--bs-warning-border-subtle)">
       <div class="card-header-title" style="color:var(--orange-warn)">
         <div class="section-head-icon" style="background:#e65100">⚠</div>
         Невдалі логіни — <?= number_format(array_sum($s['login_fail'])) ?>
@@ -1145,8 +1134,8 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
 
   <?php if (!empty($s['login_ok']) || !empty($s['login_svc'])): ?>
   <div class="card" style="border-top:3px solid var(--green-ok)">
-    <div class="card-header" style="background:var(--green-light);border-bottom-color:#c8e6c9">
-      <div class="card-header-title" style="color:#1b5e20">
+    <div class="card-header" style="background:var(--green-light);border-bottom-color:var(--bs-success-border-subtle)">
+      <div class="card-header-title" style="color:var(--bs-success-text-emphasis)">
         <div class="section-head-icon" style="background:var(--green-ok)">✓</div>
         Успішні логіни — <?= number_format(array_sum($s['login_ok'])) ?>
       </div>
@@ -1200,7 +1189,7 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
     <div class="card-header"><div class="card-header-title"><div class="section-head-icon">📡</div> DHCP видачі (<?= number_format($s['dhcp_total']) ?>)</div></div>
     <div class="card-body" style="padding:0">
       <div style="overflow-x:auto;max-height:280px;overflow-y:auto">
-      <table class="data-table">
+      <table class="table table-sm table-hover align-middle data-table">
         <thead><tr><th>IP адреса</th><th>MAC адреса</th></tr></thead>
         <tbody>
         <?php foreach ($s['dhcp_leases'] as $ip=>$mac): ?>
@@ -1225,7 +1214,7 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
   <div class="card">
     <div class="card-header"><div class="card-header-title"><div class="section-head-icon">🔌</div> Інтерфейси (link up/down)</div></div>
     <div class="card-body" style="padding:0">
-      <table class="data-table">
+      <table class="table table-sm table-hover align-middle data-table">
         <thead><tr><th>Інтерфейс</th><th>Link Up</th><th>Link Down</th></tr></thead>
         <tbody>
         <?php foreach ($s['if_events'] as $iface=>$ev): ?>
@@ -1243,14 +1232,14 @@ $maxHrMt  = $s['hours'] ? max($s['hours']) ?: 1 : 1;
 
   <?php if (!empty($s['crit_events'])): ?>
   <div class="card" style="border-top:3px solid #8B0000">
-    <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
-      <div class="card-header-title" style="color:#8B0000">
+    <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
+      <div class="card-header-title" style="color:var(--bs-danger-text-emphasis)">
         <div class="section-head-icon" style="background:#8B0000">🚨</div>
         Критичні події
       </div>
     </div>
     <div class="card-body" style="padding:0">
-      <table class="data-table">
+      <table class="table table-sm table-hover align-middle data-table">
         <thead><tr><th>Час</th><th>Подія</th></tr></thead>
         <tbody>
         <?php foreach (array_reverse($s['crit_events']) as $ev): ?>
@@ -1327,7 +1316,7 @@ $bMaxType = $s['query_types']  ? max($s['query_types'])  : 1;
   </div>
   <div class="stat-card" style="border-top-color:#8B0000">
     <div class="stat-label">ANY запити</div>
-    <div class="stat-value" style="color:#8B0000"><?= number_format($s['any_total']) ?></div>
+    <div class="stat-value" style="color:var(--bs-danger-text-emphasis)"><?= number_format($s['any_total']) ?></div>
     <div class="stat-sub">DDoS amplification</div>
   </div>
   <div class="stat-card" style="border-top-color:var(--gray-mid)">
@@ -1343,7 +1332,7 @@ $bMaxType = $s['query_types']  ? max($s['query_types'])  : 1;
   <div class="card-header"><div class="card-header-title"><div class="section-head-icon">📅</div> Активність по датах</div></div>
   <div class="card-body" style="padding:0">
     <div style="overflow-x:auto;max-height:340px;overflow-y:auto">
-    <table class="date-table">
+    <table class="table table-sm table-hover align-middle date-table">
       <thead><tr><th>Дата</th><th>Запитів</th><th>Розподіл</th></tr></thead>
       <tbody>
       <?php
@@ -1444,8 +1433,8 @@ $bMaxType = $s['query_types']  ? max($s['query_types'])  : 1;
 <!-- ═══ BIND: Аномалії ═══ -->
 <?php if ($s['any_total']>0 || $s['nxdomains'] || $s['refused'] || $s['scanners']): ?>
 <div class="mb-4"><div class="card" style="border-top:3px solid #8B0000">
-  <div class="card-header" style="background:#fdf0f0;border-bottom-color:#f5c6c6">
-    <div class="card-header-title" style="color:#8B0000">
+  <div class="card-header" style="background:var(--bs-danger-bg-subtle);border-bottom-color:var(--bs-danger-border-subtle)">
+    <div class="card-header-title" style="color:var(--bs-danger-text-emphasis)">
       <div class="section-head-icon" style="background:#8B0000">⚠</div>
       Аномалії та підозрілі запити
     </div>
@@ -1552,8 +1541,8 @@ async function saveReport() {
 
     // Видаляємо навігацію, хедер, кнопки дій — лишаємо тільки контент
     const removeSelectors = [
-      '.govua-strip', '.site-header', '.site-nav',
-      '.breadcrumbs', '.site-footer',
+      'nav.navbar', 'footer',
+      '.breadcrumbs',
       '[onclick="saveReport()"]',
       'a.btn[href*="logs.php"]',
       'a.btn[href*="REQUEST_URI"]',
@@ -1566,7 +1555,6 @@ async function saveReport() {
     clone.querySelectorAll('link[rel="stylesheet"]').forEach(el => el.remove());
 
     // Вставляємо інлайн CSS
-    const styleEl = clone.querySelector('style') || clone.querySelector('head');
     const newStyle = document.createElement('style');
     newStyle.textContent = inlineCSS;
     clone.querySelector('head').insertBefore(newStyle, clone.querySelector('head').firstChild);
@@ -1576,7 +1564,7 @@ async function saveReport() {
     const server = <?= json_encode($srv['name'] ?? '') ?>;
     const logFiles = <?= json_encode(implode(', ', $parsedFiles ?: array_map('basename', $files))) ?>;
     const infoBar = document.createElement('div');
-    infoBar.style.cssText = 'background:#e8f4fd;border-bottom:2px solid #1565c0;padding:10px 24px;font-size:.8rem;color:#1a237e;display:flex;gap:24px;flex-wrap:wrap';
+    infoBar.style.cssText = 'background:var(--bs-primary-bg-subtle);border-bottom:2px solid #1565c0;padding:10px 24px;font-size:.8rem;color:var(--bs-primary-text-emphasis);display:flex;gap:24px;flex-wrap:wrap';
     infoBar.innerHTML = `
       <span>🖥 <strong>Сервер:</strong> ${server}</span>
       <span>📄 <strong>Файли:</strong> ${logFiles}</span>

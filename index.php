@@ -104,232 +104,146 @@ if (isset($_GET['force_pw'])) $tab = 'change_pw';
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Авторизація — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
-
-<div class="auth-page">
-
-  <!-- gov.ua strip -->
-  <div class="govua-strip">
-    <div class="container">
-      <div class="govua-badge">
-        <div class="flag"><div class="flag-blue"></div><div class="flag-yellow"></div></div>
-        <?= htmlspecialchars($orgName) ?>
-      </div>
-    </div>
+<body class="bg-body-tertiary d-flex flex-column min-vh-100">
+<nav class="navbar navbar-dark bg-dark">
+  <div class="container">
+    <span class="navbar-brand">LogPortal</span>
+    <span class="navbar-text text-light small d-none d-sm-inline">Портал аналізу серверних журналів</span>
   </div>
+</nav>
 
-  <div class="auth-body">
-    <div class="auth-card">
+<main class="container py-4 flex-grow-1">
+  <div class="row justify-content-center">
+    <div class="col-sm-10 col-md-7 col-lg-5 col-xl-4">
 
-      <!-- Header -->
-      <div class="auth-card-header">
-        <div class="auth-logo-wrap">
-          <div class="auth-emblem">📊</div>
-          <div>
-            <div class="auth-title">LogPortal</div>
-            <div class="auth-tagline">Портал аналізу серверних журналів</div>
-          </div>
-        </div>
+<?php if ($dbError): ?>
+      <h3 class="mb-4 text-center">Помилка бази даних</h3>
+      <div class="alert alert-danger">
+        <strong>SQLite недоступна</strong><br>
+        <small class="font-monospace text-break"><?= nl2br(htmlspecialchars($dbError)) ?></small>
       </div>
-
-      <!-- Body -->
-      <div class="auth-card-body">
-
-        <?php if ($dbError): ?>
-
-          <!-- Помилка БД -->
-          <div class="alert alert-error">
-            <span class="alert-icon">🗄</span>
-            <div>
-              <strong>Помилка бази даних — SQLite недоступна</strong><br>
-              <small style="font-family:monospace;word-break:break-all"><?= nl2br(htmlspecialchars($dbError)) ?></small>
-            </div>
-          </div>
-          <div class="alert alert-warning">
-            <span class="alert-icon">⚠</span>
-            <div>
-              <strong>Виправлення — виконайте на сервері від root:</strong>
-              <pre style="background:var(--blue-pale);padding:10px;border-radius:4px;margin-top:8px;font-size:0.75rem;overflow-x:auto">sudo bash fix_permissions.sh
+      <div class="alert alert-warning">
+        <strong>Виправлення — виконайте на сервері від root:</strong>
+        <pre class="bg-body-secondary p-2 rounded mt-2 mb-2 small">sudo bash fix_permissions.sh
 # або вручну:
 sudo mkdir -p /var/www/html/data
 sudo chown www-data:www-data /var/www/html/data
 sudo chmod 750 /var/www/html/data</pre>
-              Потім оновіть сторінку.
+        Потім оновіть сторінку.
+      </div>
+<?php else: ?>
+
+<?php if ($tab === 'change_pw'): ?>
+      <p class="text-muted small text-center mb-1">Перший вхід</p>
+      <h3 class="mb-4 text-center">Зміна пароля</h3>
+<?php else: ?>
+      <h3 class="mb-4 text-center">Вхід у систему</h3>
+<?php endif; ?>
+
+<?php if (isset($_GET['expired'])): ?>
+      <div class="alert alert-warning" role="status">Сесія завершена. Будь ласка, увійдіть знову.</div>
+<?php endif; ?>
+<?php if (isset($_GET['logout'])): ?>
+      <div class="alert alert-success" role="status">Ви успішно вийшли з системи.</div>
+<?php endif; ?>
+<?php if ($error): ?>
+      <div class="alert alert-danger" role="alert"><?= htmlspecialchars($error) ?></div>
+<?php endif; ?>
+<?php if ($success): ?>
+      <div class="alert alert-success" role="status"><?= htmlspecialchars($success) ?></div>
+<?php endif; ?>
+
+<?php if ($tab === 'change_pw'): ?>
+      <form method="POST" autocomplete="off" class="card p-4 shadow-sm">
+        <input type="hidden" name="action" value="change_password">
+        <p class="small text-muted">З міркувань безпеки встановіть власний пароль перед початком роботи.</p>
+        <div class="mb-3">
+          <label class="form-label" for="new_password">Новий пароль</label>
+          <input type="password" id="new_password" name="new_password" class="form-control" autocomplete="new-password" required>
+          <div class="form-text">Мінімум 8 символів, не лише літери або цифри.</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="new_password2">Повторіть пароль</label>
+          <input type="password" id="new_password2" name="new_password2" class="form-control" autocomplete="new-password" required>
+        </div>
+        <button type="submit" class="btn btn-primary w-100">Встановити пароль</button>
+      </form>
+<?php else: ?>
+      <div class="card shadow-sm">
+        <div class="card-header">
+          <ul class="nav nav-tabs card-header-tabs">
+            <li class="nav-item"><button type="button" class="nav-link auth-tab<?= $tab === 'login' ? ' active' : '' ?>" onclick="switchTab('login')">Вхід</button></li>
+            <li class="nav-item"><button type="button" class="nav-link auth-tab<?= $tab === 'register' ? ' active' : '' ?>" onclick="switchTab('register')">Реєстрація</button></li>
+          </ul>
+        </div>
+        <div class="card-body p-4">
+          <form method="POST" autocomplete="on" id="panel-login" class="auth-panel<?= $tab === 'login' ? ' active' : '' ?>">
+            <input type="hidden" name="action" value="login">
+            <div class="mb-3">
+              <label class="form-label" for="login_username">Логін</label>
+              <input type="text" id="login_username" name="username" class="form-control"
+                     value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" autocomplete="username" required autofocus>
             </div>
-          </div>
-
-        <?php else: ?>
-
-          <!-- Повідомлення сесії -->
-          <?php if (isset($_GET['expired'])): ?>
-            <div class="alert alert-warning">
-              <span class="alert-icon">⚠</span>
-              <span>Сесія завершена. Будь ласка, увійдіть знову.</span>
+            <div class="mb-3">
+              <label class="form-label" for="login_password">Пароль</label>
+              <input type="password" id="login_password" name="password" class="form-control" autocomplete="current-password" required>
             </div>
-          <?php endif; ?>
+            <button type="submit" class="btn btn-primary w-100">Увійти</button>
+          </form>
 
-          <?php if (isset($_GET['logout'])): ?>
-            <div class="alert alert-success">
-              <span class="alert-icon">✓</span>
-              <span>Ви успішно вийшли з системи.</span>
+          <form method="POST" autocomplete="off" id="panel-register" class="auth-panel<?= $tab === 'register' ? ' active' : '' ?>">
+            <input type="hidden" name="action" value="register">
+            <div class="mb-3">
+              <label class="form-label" for="reg_username">Логін</label>
+              <input type="text" id="reg_username" name="username" class="form-control" required>
+              <div class="form-text">Мін. 3 символи: латинські літери, цифри та _</div>
             </div>
-          <?php endif; ?>
-
-          <?php if ($error): ?>
-            <div class="alert alert-error">
-              <span class="alert-icon">✕</span>
-              <span><?= htmlspecialchars($error) ?></span>
+            <div class="mb-3">
+              <label class="form-label" for="reg_email">Email</label>
+              <input type="email" id="reg_email" name="email" class="form-control" placeholder="user@example.com">
             </div>
-          <?php endif; ?>
-
-          <?php if ($success): ?>
-            <div class="alert alert-success">
-              <span class="alert-icon">✓</span>
-              <span><?= htmlspecialchars($success) ?></span>
+            <div class="row g-2 mb-3">
+              <div class="col-sm-6">
+                <label class="form-label" for="reg_password">Пароль</label>
+                <input type="password" id="reg_password" name="password" class="form-control" required>
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label" for="reg_password2">Повтор</label>
+                <input type="password" id="reg_password2" name="password2" class="form-control" required>
+              </div>
             </div>
-          <?php endif; ?>
-
-          <!-- Tabs -->
-          <?php if ($tab === 'change_pw'): ?>
-          <!-- Force password change panel -->
-          <div style="text-align:center;margin-bottom:20px">
-            <div style="font-size:2rem;margin-bottom:8px">🔐</div>
-            <div style="font-size:1rem;font-weight:700;color:var(--blue-dark)">Зміна пароля за замовчуванням</div>
-            <div style="font-size:.82rem;color:var(--gray-mid);margin-top:6px">
-              З міркувань безпеки необхідно встановити власний пароль перед початком роботи
-            </div>
-          </div>
-          <div id="panel-change-pw" class="auth-panel active">
-            <form method="POST" autocomplete="off">
-              <input type="hidden" name="action" value="change_password">
-              <div class="form-group">
-                <label class="form-label">Новий пароль <span class="req">*</span></label>
-                <input type="password" name="new_password" class="form-control"
-                       placeholder="Мін. 8 символів, літери + цифри/спецсимволи"
-                       autocomplete="new-password" required>
-                <div class="form-hint">Мінімум 8 символів, не може складатись лише з літер або цифр</div>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Повторіть пароль <span class="req">*</span></label>
-                <input type="password" name="new_password2" class="form-control"
-                       placeholder="Повторіть пароль"
-                       autocomplete="new-password" required>
-              </div>
-              <button type="submit" class="btn btn-primary btn-block btn-lg" style="margin-top:20px;background:#2e7d32;border-color:#2e7d32">
-                ✓ Встановити пароль
-              </button>
-            </form>
-          </div>
-          <?php else: ?>
-          <div class="auth-tabs">
-            <button class="auth-tab <?= $tab === 'login'    ? 'active' : '' ?>" onclick="switchTab('login')">Вхід до системи</button>
-            <button class="auth-tab <?= $tab === 'register' ? 'active' : '' ?>" onclick="switchTab('register')">Реєстрація</button>
-          </div>
-
-          <!-- Login panel -->
-          <div id="panel-login" class="auth-panel <?= $tab === 'login' ? 'active' : '' ?>">
-            <form method="POST" autocomplete="on">
-              <input type="hidden" name="action" value="login">
-              <div class="form-group">
-                <label class="form-label">Логін <span class="req">*</span></label>
-                <input type="text" name="username" class="form-control"
-                       placeholder="Ваш логін"
-                       value="<?= htmlspecialchars($_POST['username'] ?? '') ?>"
-                       autocomplete="username" required>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Пароль <span class="req">*</span></label>
-                <input type="password" name="password" class="form-control"
-                       placeholder="••••••••"
-                       autocomplete="current-password" required>
-              </div>
-              <button type="submit" class="btn btn-primary btn-block btn-lg" style="margin-top:20px">
-                → Увійти до системи
-              </button>
-            </form>
-          </div>
-
-          <!-- Register panel -->
-          <div id="panel-register" class="auth-panel <?= $tab === 'register' ? 'active' : '' ?>">
-            <form method="POST" autocomplete="off">
-              <input type="hidden" name="action" value="register">
-              <div class="form-group">
-                <label class="form-label">Логін <span class="req">*</span></label>
-                <input type="text" name="username" class="form-control"
-                       placeholder="Мін. 3 символи, a-z 0-9 _" required>
-                <div class="form-hint">Лише латинські літери, цифри та символ _</div>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Email</label>
-                <input type="email" name="email" class="form-control"
-                       placeholder="user@example.com">
-              </div>
-              <div class="form-row">
-                <div class="form-group" style="margin-bottom:0">
-                  <label class="form-label">Пароль <span class="req">*</span></label>
-                  <input type="password" name="password" class="form-control"
-                         placeholder="Мін. 6 символів" required>
-                </div>
-                <div class="form-group" style="margin-bottom:0">
-                  <label class="form-label">Повтор <span class="req">*</span></label>
-                  <input type="password" name="password2" class="form-control"
-                         placeholder="Повторіть пароль" required>
-                </div>
-              </div>
-              <button type="submit" class="btn btn-success btn-block btn-lg" style="margin-top:24px">
-                ✓ Зареєструватись
-              </button>
-            </form>
-          </div>
-          <?php endif; /* change_pw else */ ?>
-
-        <?php endif; /* $dbError */ ?>
-
-      </div><!-- /.auth-card-body -->
-
-      <div class="auth-footer">
-        За замовчуванням: логін&nbsp;<code>admin</code>&nbsp;/&nbsp;пароль&nbsp;<code>admin123</code>
-        &nbsp;·&nbsp;Змініть після першого входу
-        <div style="margin-top:10px">
-          <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" style="margin:0 auto">
-            <span class="theme-toggle-icon" id="themeIcon">🌙</span>
-            <span id="themeLabel">Темна тема</span>
-          </button>
+            <button type="submit" class="btn btn-primary w-100">Зареєструватись</button>
+          </form>
         </div>
       </div>
+      <p class="form-text text-center mt-3">За замовчуванням: <code>admin</code> / <code>admin123</code> — змініть після першого входу.</p>
+<?php endif; /* change_pw */ ?>
+<?php endif; /* dbError */ ?>
 
-    </div><!-- /.auth-card -->
-  </div><!-- /.auth-body -->
+    </div>
+  </div>
+</main>
 
-</div><!-- /.auth-page -->
+<footer class="text-center text-muted small py-3">
+  LogPortal v<?= LP_VERSION ?> · <?= htmlspecialchars($orgName) ?>
+  · <button type="button" class="btn btn-link btn-sm text-muted p-0 align-baseline" onclick="toggleTheme()"><span id="themeLabel">Темна тема</span></button>
+</footer>
 
 <script>
 function switchTab(tab) {
-  document.querySelectorAll('.auth-tab').forEach((t, i) => {
+  document.querySelectorAll('.auth-tab').forEach(function (t, i) {
     t.classList.toggle('active', (tab === 'login' && i === 0) || (tab === 'register' && i === 1));
   });
   document.getElementById('panel-login').classList.toggle('active', tab === 'login');
   document.getElementById('panel-register').classList.toggle('active', tab === 'register');
 }
-function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme);
-  var icon  = document.getElementById('themeIcon');
-  var label = document.getElementById('themeLabel');
-  if (!icon || !label) return;
-  if (theme === 'dark') { icon.textContent = '☀️'; label.textContent = 'Світла тема'; }
-  else                  { icon.textContent = '🌙'; label.textContent = 'Темна тема'; }
-}
-function toggleTheme() {
-  var next = (document.documentElement.getAttribute('data-theme') === 'dark') ? 'light' : 'dark';
-  localStorage.setItem('lp_theme', next);
-  applyTheme(next);
-}
-applyTheme(localStorage.getItem('lp_theme') || 'light');
 </script>
+<?php renderThemeScript(); ?>
 </body>
 </html>

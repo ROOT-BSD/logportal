@@ -7,6 +7,7 @@ require_once __DIR__ . '/includes/filters.php';
 requireAuth();
 sendSecurityHeaders();
 @set_time_limit(300);
+@ini_set('memory_limit', '1024M');
 $user = currentUser();
 $db   = getDB();
 
@@ -29,6 +30,13 @@ $dateTo   = $_GET['date_to']   ?? '';
 $tsFrom   = $dateFrom ? strtotime($dateFrom . ' 00:00:00') : 0;
 $tsTo     = $dateTo   ? strtotime($dateTo   . ' 23:59:59') : PHP_INT_MAX;
 
+// Пошук у всьому журналі (на сервері) — адреси відправника/отримувача, підрядок без регістру
+$qFrom = trim((string)($_GET['q_from'] ?? ''));
+$qTo   = trim((string)($_GET['q_to']   ?? ''));
+const MAIL_ROWS_MAX = 30000;   // скільки найновіших листів передається на сторінку
+$matched   = 0;
+$truncated = false;
+
 $err    = '';
 $msgs   = [];
 $parsed = [];
@@ -39,31 +47,15 @@ if (!empty($files)) {
     if (!$conn['success']) {
         $err = $conn['error'] ?? 'Помилка підключення SSH';
     } else {
-        $allRaw = '';
-        foreach ($files as $file) {
-            $isGz = str_ends_with(strtolower($file), '.gz');
-            if ($isGz) {
-                $zcatBin = trim(sshExec($conn, 'which zcat 2>/dev/null || which gzip 2>/dev/null'));
-                if (empty($zcatBin)) continue;
-                $zcmd = str_ends_with($zcatBin, 'gzip') ? 'gzip -dc' : 'zcat';
-                $raw  = sshExec($conn, "$zcmd " . escapeshellarg($file) . " 2>/dev/null");
-            } else {
-                $sz  = (int)trim(sshExec($conn, "wc -c " . escapeshellarg($file) . " 2>/dev/null | awk '{print \$1}'"));
-                $raw = sshExec($conn, ($sz > 209715200 ? 'tail -n 2000000' : 'cat') . ' ' . escapeshellarg($file) . ' 2>/dev/null');
-            }
-            if (!empty(trim($raw))) {
-                $allRaw .= $raw . "\n";
-                $parsed[] = basename($file);
-            }
-        }
+        $rd = sshReadConcat($conn, $files, 209715200);
+        $allRaw = $rd['text'];
+        unset($rd['text']);
+        foreach ($rd['sizes'] as $file => $sz) if ($sz > 0) $parsed[] = basename($file);
 
-        if (empty(trim($allRaw))) {
+        if ((strspn($allRaw, " \t\r\n") === strlen($allRaw))) {
             $err = 'Файли порожні або недоступні';
         } else {
-            if ($tsFrom > 0 || $tsTo < PHP_INT_MAX)
-                $allRaw = filterByDate($allRaw, 'postfix', $tsFrom, $tsTo, $hintYear);
-
-            // Визначаємо рік з шляху файлу (напр. /opt/log/postfix/2024/...)
+            // Рік з шляху файлу (напр. /opt/log/postfix/2024/...) — потрібен для дат без року
             $hintYear = 0;
             foreach ($files as $file) {
                 if (preg_match('~/(\d{4})/~', $file, $ym)) {
@@ -71,27 +63,14 @@ if (!empty($files)) {
                     if ($y >= 2000 && $y <= 2099) { $hintYear = $y; break; }
                 }
             }
-
-            $stats = parsePostfixLog($allRaw, 5000000, $hintYear);
+            // Журнал будь-якого розміру: розбір шматками, фільтр дат і адрес — на сервері,
+            // на сторінку — не більше MAIL_ROWS_MAX найновіших листів
+            $res = postfixMessagesChunked($allRaw, $hintYear, ['from' => $qFrom, 'to' => $qTo], MAIL_ROWS_MAX, $tsFrom, $tsTo);
             unset($allRaw);
-            // Формуємо масив повідомлень
-            foreach (($stats['messages'] ?? []) as $qid => $q) {
-                if (!$q['from'] && empty($q['to'])) continue;
-                $msgs[] = [
-                    'qid'     => $qid,
-                    'time'    => $q['time']    ?: 0,
-                    'from'    => $q['from']    ?: '',
-                    'to'      => $q['to']      ?: [],
-                    'subject' => $q['subject'] ?: '',
-                    'size'    => $q['size']    ?: 0,
-                    'status'  => $q['status']  ?: '',
-                    'delay'   => $q['delay']   ?: 0,
-                    'dsn'     => $q['dsn']     ?: '',
-                    'reason'  => $q['reason']  ?: '',
-                    'xmailer' => $q['xmailer'] ?: '',
-                ];
-            }
-            usort($msgs, fn($a,$b) => $b['time'] <=> $a['time']);
+            $msgs      = $res['rows'];
+            $matched   = $res['matched'];
+            $truncated = $res['truncated'];
+            unset($res);
         }
     }
 }
@@ -106,15 +85,16 @@ $queryFiles = implode('&', array_map(fn($f) => 'files[]=' . urlencode($f), $file
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Пошук пошти — <?= htmlspecialchars($srv['name']) ?> — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
+<body class="bg-body-tertiary">
 <div class="page-wrap">
 
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'mail', $sid); ?>
+<?php renderNav($user, 'mail', $sid); ?>
 <div class="breadcrumbs"><div class="container">
   <a href="servers.php">Сервери</a><span class="bc-sep">›</span>
   <a href="logs.php?sid=<?= $sid ?>"><?= htmlspecialchars($srv['name']) ?></a><span class="bc-sep">›</span>
@@ -134,16 +114,16 @@ $queryFiles = implode('&', array_map(fn($f) => 'files[]=' . urlencode($f), $file
     </div>
   </div>
   <div class="flex gap-2">
-    <a href="logs.php?sid=<?= $sid ?>" class="btn btn-outline btn-sm">← Назад</a>
+    <a href="logs.php?sid=<?= $sid ?>" class="btn btn-outline-primary btn-sm">← Назад</a>
     <?php if (!empty($files)): ?>
     <a href="analyze.php?sid=<?= $sid ?>&<?= $queryFiles ?>&date_from=<?= urlencode($dateFrom) ?>&date_to=<?= urlencode($dateTo) ?>"
-       class="btn btn-outline btn-sm">📊 Повний аналіз</a>
+       class="btn btn-outline-primary btn-sm">📊 Повний аналіз</a>
     <?php endif; ?>
   </div>
 </div>
 
 <?php if ($err): ?>
-<div class="alert alert-error"><span class="alert-icon">✕</span> <?= htmlspecialchars($err) ?></div>
+<div class="alert alert-danger"><span class="alert-icon">✕</span> <?= htmlspecialchars($err) ?></div>
 
 <?php elseif (empty($files)): ?>
 <!-- ── Форма вибору файлів ── -->
@@ -193,10 +173,10 @@ $queryFiles = implode('&', array_map(fn($f) => 'files[]=' . urlencode($f), $file
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <button type="submit" class="btn btn-primary">🔍 Завантажити</button>
-        <button type="button" class="btn btn-outline btn-sm" onclick="
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="
           document.querySelectorAll('[name=\'files[]\']').forEach(cb=>cb.checked=true)
         ">Всі</button>
-        <button type="button" class="btn btn-outline btn-sm" onclick="
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="
           document.querySelectorAll('[name=\'files[]\']').forEach(cb=>cb.checked=false)
         ">Жодного</button>
       </div>
@@ -205,16 +185,34 @@ $queryFiles = implode('&', array_map(fn($f) => 'files[]=' . urlencode($f), $file
 </div>
 
 <?php else: ?>
+<?php
+$fmtN = fn(int $n) => number_format($n, 0, ',', ' ');
+$resetUrl = 'mail_search.php?sid=' . $sid . '&' . $queryFiles
+          . ($dateFrom ? '&date_from=' . urlencode($dateFrom) : '') . ($dateTo ? '&date_to=' . urlencode($dateTo) : '');
+?>
+<?php if ($qFrom !== '' || $qTo !== ''): ?>
+<div class="alert alert-info">
+  🔎 Пошук у всьому журналі<?= $qFrom !== '' ? ': від «<strong>' . htmlspecialchars($qFrom) . '</strong>»' : '' ?><?= $qTo !== '' ? ($qFrom !== '' ? ',' : ':') . ' кому «<strong>' . htmlspecialchars($qTo) . '</strong>»' : '' ?>
+  — знайдено <strong><?= $fmtN($matched) ?></strong> листів<?= $truncated ? ', показано ' . $fmtN(MAIL_ROWS_MAX) . ' найновіших' : '' ?>.
+  <a href="<?= htmlspecialchars($resetUrl) ?>" class="alert-link ms-1">Скинути пошук</a>
+</div>
+<?php elseif ($truncated): ?>
+<div class="alert alert-warning">
+  У вибраних журналах <strong><?= $fmtN($matched) ?></strong> листів — показано <?= $fmtN(MAIL_ROWS_MAX) ?> найновіших.
+  Фільтр «Від / Кому» нижче шукає серед показаних; щоб знайти лист серед усіх — введіть адресу і натисніть
+  <strong>«Шукати в усьому журналі»</strong> (або вкажіть період).
+</div>
+<?php endif; ?>
 <!-- ── Фільтр-панель ── -->
 <div class="filter-panel">
   <div class="filter-grid">
     <div>
       <label class="form-label" style="font-size:.76rem">📤 Від (from)</label>
-      <input type="text" id="mfFrom" class="form-control" placeholder="user@example.com або @domain.com" oninput="applyFilter()">
+      <input type="text" id="mfFrom" class="form-control" placeholder="user@example.com або @domain.com" oninput="applyFilter()" value="<?= htmlspecialchars($qFrom) ?>">
     </div>
     <div>
       <label class="form-label" style="font-size:.76rem">📥 Кому (to)</label>
-      <input type="text" id="mfTo" class="form-control" placeholder="user@example.com або @domain.com" oninput="applyFilter()">
+      <input type="text" id="mfTo" class="form-control" placeholder="user@example.com або @domain.com" oninput="applyFilter()" value="<?= htmlspecialchars($qTo) ?>">
     </div>
     <div>
       <label class="form-label" style="font-size:.76rem">📅 Від дати</label>
@@ -226,8 +224,13 @@ $queryFiles = implode('&', array_map(fn($f) => 'files[]=' . urlencode($f), $file
     </div>
     <div>
       <label class="form-label" style="font-size:.76rem">&nbsp;</label>
-      <button class="btn btn-outline" onclick="clearFilter()" style="width:100%">✕ Скинути</button>
+      <button class="btn btn-outline-primary" onclick="clearFilter()" style="width:100%">✕ Скинути</button>
     </div>
+  </div>
+
+  <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+    <button type="button" class="btn btn-primary btn-sm" onclick="serverSearch()">🔎 Шукати в усьому журналі</button>
+    <span class="form-text m-0">Поля «Від / Кому» фільтрують показані листи миттєво; кнопка шукає ці адреси в усіх вибраних файлах на сервері.</span>
   </div>
 
   <!-- Статус-чіпи -->
@@ -255,7 +258,7 @@ $queryFiles = implode('&', array_map(fn($f) => 'files[]=' . urlencode($f), $file
 
 <!-- ── Таблиця ── -->
 <div class="table-wrap" id="tableWrap">
-  <table class="mail-table" id="mailTable">
+  <table class="table table-sm table-hover align-middle mail-table" id="mailTable">
     <thead>
       <tr>
         <th onclick="sortBy('time')"    id="th-time"   >📅 Дата</th>
@@ -275,10 +278,10 @@ $queryFiles = implode('&', array_map(fn($f) => 'files[]=' . urlencode($f), $file
 <div class="table-footer">
   <span id="pageInfo"></span>
   <div style="display:flex;gap:8px">
-    <button class="btn btn-outline btn-sm" id="btnPrev" onclick="changePage(-1)">← Назад</button>
-    <button class="btn btn-outline btn-sm" id="btnNext" onclick="changePage(1)">Далі →</button>
+    <button class="btn btn-outline-primary btn-sm" id="btnPrev" onclick="changePage(-1)">← Назад</button>
+    <button class="btn btn-outline-primary btn-sm" id="btnNext" onclick="changePage(1)">Далі →</button>
   </div>
-  <button class="btn btn-sm" onclick="exportCSV()" style="background:var(--green-ok);color:#fff;border:none">⬇ CSV</button>
+  <button class="btn btn-sm btn-success" onclick="exportCSV()">⬇ CSV</button>
 </div>
 
 <!-- ── Detail panel ── -->
@@ -351,6 +354,17 @@ function applyFilter() {
     curPage = 0;
     updateCounts();
     render();
+}
+
+// Пошук адрес у всьому журналі — новий запит до сервера з поточними полями
+function serverSearch() {
+    const p = new URLSearchParams(location.search);
+    const set = (k, v) => { v = (v || '').trim(); if (v) p.set(k, v); else p.delete(k); };
+    set('q_from', document.getElementById('mfFrom').value);
+    set('q_to',   document.getElementById('mfTo').value);
+    set('date_from', document.getElementById('mfDateFrom').value);
+    set('date_to',   document.getElementById('mfDateTo').value);
+    location.search = p.toString();
 }
 
 function setStatus(st) {
@@ -497,6 +511,10 @@ function exportCSV() {
 
 // ── Ініціалізація ──
 document.addEventListener('DOMContentLoaded', () => {
+    // Enter у полі адреси — пошук у всьому журналі
+    ['mfFrom', 'mfTo'].forEach(id => document.getElementById(id)?.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); serverSearch(); }
+    }));
     if (MAIL_DATA.length) {
         updateCounts();
         applyFilter();

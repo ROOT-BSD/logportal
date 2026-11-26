@@ -126,16 +126,17 @@ $f = $_POST + ($srv ?? []);   // зручне злиття для value-атри
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title><?= $isEdit ? 'Редагувати сервер' : 'Додати сервер' ?> — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
+<body class="bg-body-tertiary">
 <div class="page-wrap">
 
   <!-- gov.ua strip -->
-  <?php renderGovStrip(); renderHeader($user); renderNav($user, 'add'); ?>
+  <?php renderNav($user, 'add'); ?>
   <div class="breadcrumbs">
     <div class="container">
       <a href="servers.php">Сервери</a>
@@ -155,7 +156,7 @@ $f = $_POST + ($srv ?? []);   // зручне злиття для value-атри
       </div>
 
       <?php if ($error): ?>
-        <div class="alert alert-error"><span class="alert-icon">✕</span> <?= htmlspecialchars($error) ?></div>
+        <div class="alert alert-danger"><span class="alert-icon">✕</span> <?= htmlspecialchars($error) ?></div>
       <?php endif; ?>
 
       <?php if ($testMsg): ?>
@@ -341,13 +342,13 @@ $f = $_POST + ($srv ?? []);   // зручне злиття для value-атри
 
         <!-- Actions -->
         <div class="flex gap-3" style="margin-top:8px">
-          <button type="button" class="btn btn-outline" onclick="testConnection()">
+          <button type="button" class="btn btn-outline-primary" onclick="testConnection()">
             🔌 Перевірити підключення
           </button>
           <button type="submit" class="btn btn-primary btn-lg" style="flex:1;justify-content:center">
             <?= $isEdit ? '💾 Зберегти зміни' : '➕ Додати сервер' ?>
           </button>
-          <a href="servers.php" class="btn btn-outline">Скасувати</a>
+          <a href="servers.php" class="btn btn-outline-primary">Скасувати</a>
         </div>
 
       </form>

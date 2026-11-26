@@ -124,13 +124,13 @@ if ($srv) {
     $conn = sshConnect($srv);
     if ($conn['success']) {
         $sshStats = ['fail_ips'=>[],'success_ips'=>[],'success_after_fail'=>[],'total_fail'=>0,'total_success'=>0];
-        $sshBase  = '';
-        foreach (['/var/log/auth.log','/var/log/secure'] as $f) {
-            $sz = (int)trim(sshExec($conn,"stat -c '%s' ".escapeshellarg($f)." 2>/dev/null"));
-            if ($sz > 0) { $sshBase = $f; break; }
-        }
+        // Журнал SSH і зразок рядка (для визначення формату дати) — одним викликом
+        [$sshBase, $sshSample] = array_pad(explode("\n", trim(sshExec($conn,
+            'for f in /var/log/auth.log /var/log/secure; do if [ -s "$f" ]; then echo "$f"; head -3 "$f" 2>/dev/null | tail -1; break; fi; done'
+        )), 2), 2, '');
+        $sshBase = str_starts_with($sshBase, '/') ? $sshBase : '';
         if ($sshBase) {
-            $sshSample  = trim(sshExec($conn,'head -3 '.escapeshellarg($sshBase).' 2>/dev/null | tail -1'));
+            $sshSample  = trim($sshSample);
             $b   = escapeshellarg($sshBase);
             $b1  = escapeshellarg($sshBase.'.1');
             $dir = escapeshellarg(dirname($sshBase));
@@ -291,7 +291,7 @@ if (isset($_GET['email_only']) && ($_POST['send_alert'] ?? false)) {
         }
         $h .= '</table></div></div>';
     }
-    $h .= '<div class="footer">LogPortal v2.1.0 &nbsp;·&nbsp; '.$e($genTime).'</div></div></body></html>';
+    $h .= '<div class="footer">LogPortal v'.LP_VERSION.' &nbsp;·&nbsp; '.$e($genTime).'</div></div></body></html>';
 
     $subject = "[LogPortal] Звіт загроз: {$srv['name']} " . date('d.m.Y H:i');
     $ok = sendEmailAlert($smtpHost,$smtpPort,$smtpUser,$smtpPass,$smtpFrom,$alertTo,$subject,$body,$h);
@@ -309,9 +309,12 @@ function statusBadge(int $s): string {
 <!DOCTYPE html><html lang="uk"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Загрози — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
-</head><body>
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'threats', $sid); ?>
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
+<script>(function(){var t=null;try{t=localStorage.getItem('lp_theme');}catch(e){}if(t)document.documentElement.setAttribute('data-bs-theme',t);})();</script>
+</head>
+<body class="bg-body-tertiary">
+<?php renderNav($user, 'threats', $sid); ?>
 <main class="main-content"><div class="container">
 
 <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
@@ -319,7 +322,7 @@ function statusBadge(int $s): string {
     <h1 class="page-title">🛡 Дашборд загроз</h1>
     <div class="page-subtitle">Risk Score · GeoIP · Кореляція · Алерти</div>
   </div>
-  <button id="btnSendAlert" class="tg-btn" style="display:none">📧 Надіслати Email звіт</button>
+  <button id="btnSendAlert" class="btn btn-primary" style="display:none">📧 Надіслати Email звіт</button>
 </div>
 
 <div id="alertBox" style="display:none"></div>
@@ -328,7 +331,7 @@ function statusBadge(int $s): string {
 <div class="srv-select">
   <label style="font-weight:600;font-size:.85rem">🖥 Сервер:</label>
   <form method="get" style="display:flex;gap:8px;align-items:center">
-    <select name="sid" onchange="this.form.submit()">
+    <select name="sid" class="form-select" onchange="this.form.submit()">
       <option value="">— оберіть сервер —</option>
       <?php foreach ($servers as $s): ?>
       <option value="<?= $s['id'] ?>" <?= $s['id']==$sid?'selected':'' ?>>
@@ -336,10 +339,10 @@ function statusBadge(int $s): string {
       </option>
       <?php endforeach; ?>
     </select>
-    <button type="submit" class="btn-primary" style="padding:7px 16px;font-size:.82rem">Завантажити</button>
+    <button type="submit" class="btn btn-primary">Завантажити</button>
   </form>
   <?php if (!$smtpHost || !$alertTo): ?>
-  <span style="font-size:.78rem;color:#999">⚠ Email не налаштовано —
+  <span style="font-size:.78rem;color:var(--bs-secondary-color)">⚠ Email не налаштовано —
     <a href="admin.php" style="color:var(--blue-main)">Адмін → Налаштування</a></span>
   <?php endif; ?>
 </div>
@@ -360,14 +363,14 @@ function statusBadge(int $s): string {
      ════════════════════════════════════════════════════ -->
 <div class="file-picker-block" id="filePicker">
   <div class="file-picker-title">📂 Вибір файлів для аналізу вразливостей
-    <button class="tg-btn" id="btnLoadFiles" onclick="loadThreatFiles()" style="margin-left:auto;padding:5px 14px;font-size:.78rem">🔄 Завантажити список файлів</button>
+    <button class="btn btn-primary" id="btnLoadFiles" onclick="loadThreatFiles()" style="margin-left:auto;padding:5px 14px;font-size:.78rem">🔄 Завантажити список файлів</button>
   </div>
   <div id="filePickerContent">
-    <div style="font-size:.8rem;color:#999">Натисніть «Завантажити список файлів» для отримання переліку лог-файлів з сервера</div>
+    <div style="font-size:.8rem;color:var(--bs-secondary-color)">Натисніть «Завантажити список файлів» для отримання переліку лог-файлів з сервера</div>
   </div>
   <div id="analyzeBar" class="analyze-bar" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid var(--gray-border)">
-    <button class="tg-btn" id="btnAnalyze" onclick="runAnalysis()">🔍 Аналізувати вибрані файли</button>
-    <span id="analyzeStatus" style="font-size:.8rem;color:#666"></span>
+    <button class="btn btn-primary" id="btnAnalyze" onclick="runAnalysis()">🔍 Аналізувати вибрані файли</button>
+    <span id="analyzeStatus" style="font-size:.8rem;color:var(--bs-secondary-color)"></span>
   </div>
 </div>
 
@@ -391,17 +394,17 @@ function statusBadge(int $s): string {
   <!-- HTTP/Mail картки — заповнюються JS після аналізу -->
   <div class="threat-card low" id="card-sqli">
     <div class="threat-title">SQLi атаки</div>
-    <div class="threat-val" style="color:#aaa">—</div>
+    <div class="threat-val" style="color:var(--bs-tertiary-color)">—</div>
     <div class="threat-sub">оберіть HTTP файли</div>
   </div>
   <div class="threat-card low" id="card-xss">
     <div class="threat-title">XSS атаки</div>
-    <div class="threat-val" style="color:#aaa">—</div>
+    <div class="threat-val" style="color:var(--bs-tertiary-color)">—</div>
     <div class="threat-sub">оберіть HTTP файли</div>
   </div>
   <div class="threat-card low" id="card-smtp">
     <div class="threat-title">SMTP AUTH Brute-force</div>
-    <div class="threat-val" style="color:#aaa">—</div>
+    <div class="threat-val" style="color:var(--bs-tertiary-color)">—</div>
     <div class="threat-sub">оберіть Mail файли</div>
   </div>
 </div>
@@ -412,15 +415,15 @@ function statusBadge(int $s): string {
 <!-- SSH таблиці -->
 <?php if (!empty($ss['success_after_fail'])): ?>
 <div class="section-title">🔴 Критично — SSH компрометація</div>
-<table class="tbl">
+<table class="table table-sm table-hover align-middle tbl">
   <tr><th>IP</th><th>Країна</th><th>Невдалих</th><th>Успішних</th><th>Статус</th></tr>
   <?php foreach ($ss['success_after_fail'] as $ip => $d):
     $geo = $geoData[$ip] ?? []; ?>
-  <tr style="background:#fde8e8">
+  <tr style="background:var(--bs-danger-bg-subtle)">
     <td><b><?= htmlspecialchars($ip) ?></b></td>
     <td><?= $geo['countryCode']??'' ?> <?= htmlspecialchars($geo['city']??'') ?></td>
-    <td style="color:#d32f2f;font-weight:700"><?= $d['fail'] ?></td>
-    <td style="color:#d32f2f;font-weight:700"><?= $d['success'] ?></td>
+    <td style="color:var(--bs-danger-text-emphasis);font-weight:700"><?= $d['fail'] ?></td>
+    <td style="color:var(--bs-danger-text-emphasis);font-weight:700"><?= $d['success'] ?></td>
     <td><span class="badge-crit">⚠ СКОМПРОМЕТОВАНО</span></td>
   </tr>
   <?php endforeach; ?>
@@ -429,7 +432,7 @@ function statusBadge(int $s): string {
 
 <?php if (!empty($ss['success_ips'])): ?>
 <div class="section-title">✅ SSH Вдалі входи — топ IP</div>
-<table class="tbl">
+<table class="table table-sm table-hover align-middle tbl">
   <tr><th>IP</th><th>Країна</th><th>Входів</th><th>Тип</th><th>Статус</th></tr>
   <?php foreach ($ss['success_ips'] as $ip => $cnt):
     $geo = $geoData[$ip] ?? [];
@@ -440,7 +443,7 @@ function statusBadge(int $s): string {
     <td><b><?= htmlspecialchars($ip) ?></b></td>
     <td><?= $geo['countryCode']??'' ?> <?= htmlspecialchars($geo['city']??'') ?></td>
     <td><span class="<?= $cnt>50?'badge-warn':'badge-ok' ?>"><?= number_format($cnt) ?></span></td>
-    <td><span style="font-size:.75rem;color:#555"><?= $isLocal?'🏠 Локальна':'🌐 Зовнішній' ?></span></td>
+    <td><span style="font-size:.75rem;color:var(--bs-secondary-color)"><?= $isLocal?'🏠 Локальна':'🌐 Зовнішній' ?></span></td>
     <td><?= $isSuspect?'<span class="badge-crit">⚠ після brute-force</span>':'<span class="badge-ok">OK</span>' ?></td>
   </tr>
   <?php endforeach; ?>
@@ -449,7 +452,7 @@ function statusBadge(int $s): string {
 
 <?php if (!empty($ss['fail_ips'])): ?>
 <div class="section-title">🔑 SSH Brute-force — топ IP</div>
-<table class="tbl">
+<table class="table table-sm table-hover align-middle tbl">
   <tr><th>IP</th><th>Країна</th><th>Невдалих спроб</th><th>Статус</th></tr>
   <?php foreach (array_slice($ss['fail_ips'],0,20,true) as $ip => $cnt):
     $geo = $geoData[$ip] ?? [];
@@ -614,7 +617,7 @@ function renderResults(d) {
     // ── HTTP: Risk Score ──
     if (ns && ns.risk_scores && Object.keys(ns.risk_scores).length) {
         html += secTitle('🎯 HTTP — Risk Score (топ загрозливих IP)');
-        html += '<table class="tbl"><tr><th>IP</th><th>Risk</th><th>SQLi</th><th>XSS</th><th>Path</th><th>Scan</th><th>Запити</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>IP</th><th>Risk</th><th>SQLi</th><th>XSS</th><th>Path</th><th>Scan</th><th>Запити</th></tr>';
         const rs = Object.entries(ns.risk_scores).slice(0,15);
         rs.forEach(([ip, risk]) => {
             const rcls = risk>=70?'badge-crit':(risk>=40?'badge-warn':'badge-ok');
@@ -633,7 +636,7 @@ function renderResults(d) {
     // ── HTTP: Топ-10 IP за кількістю запитів ──
     if (d.httpTopIps && Object.keys(d.httpTopIps).length) {
         html += secTitle('🌐 HTTP — Топ-10 IP за запитами');
-        html += '<table class="tbl"><tr><th>#</th><th>IP</th><th>Запитів</th><th>Трафік</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>#</th><th>IP</th><th>Запитів</th><th>Трафік</th></tr>';
         let i=1;
         Object.entries(d.httpTopIps).forEach(([ip, cnt]) => {
             const bytes = d.httpTrafficByIp?.[ip] || (ns?.bw_by_ip?.[ip]||0);
@@ -647,11 +650,11 @@ function renderResults(d) {
         html += secTitle('📊 HTTP — Трафік по IP (топ-10)');
         const entries = Object.entries(ns.bw_by_ip).slice(0,10);
         const maxBytes = entries[0]?.[1] || 1;
-        html += '<table class="tbl"><tr><th>#</th><th>IP</th><th>Трафік</th><th>Розподіл</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>#</th><th>IP</th><th>Трафік</th><th>Розподіл</th></tr>';
         entries.forEach(([ip, bytes], i) => {
             const pct = Math.round(bytes/maxBytes*100);
             html += `<tr><td>${i+1}</td><td><b>${esc(ip)}</b></td><td>${fmtB(bytes)}</td>
-                <td><div style="background:#e8f0fe;border-radius:3px;height:10px;width:120px;display:inline-block">
+                <td><div style="background:var(--bs-primary-bg-subtle);border-radius:3px;height:10px;width:120px;display:inline-block">
                     <div style="background:#2196F3;height:10px;border-radius:3px;width:${pct}%"></div></div></td></tr>`;
         });
         html += '</table>';
@@ -660,7 +663,7 @@ function renderResults(d) {
     // ── HTTP: Path Traversal ──
     if (ns && ns.path_hits && ns.path_hits.length) {
         html += secTitle('📁 Path Traversal / Config Probe');
-        html += '<table class="tbl"><tr><th>IP</th><th>Час</th><th>Метод</th><th>URI</th><th>Статус</th><th>Тип</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>IP</th><th>Час</th><th>Метод</th><th>URI</th><th>Статус</th><th>Тип</th></tr>';
         ns.path_hits.slice(0,25).forEach(h => {
             html += `<tr><td>${esc(h[0])}</td><td style="white-space:nowrap;font-size:.72rem">${esc(h[1])}</td>
                 <td>${esc(h[2])}</td><td style="font-family:monospace;font-size:.7rem;word-break:break-all">${esc(h[3])}</td>
@@ -672,7 +675,7 @@ function renderResults(d) {
     // ── HTTP: Сканери ──
     if (ns && ns.scan_hits && ns.scan_hits.length) {
         html += secTitle('🔍 Виявлені сканери');
-        html += '<table class="tbl"><tr><th>IP</th><th>Час</th><th>URI</th><th>Статус</th><th>Інструмент</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>IP</th><th>Час</th><th>URI</th><th>Статус</th><th>Інструмент</th></tr>';
         ns.scan_hits.slice(0,20).forEach(h => {
             html += `<tr><td>${esc(h[0])}</td><td style="white-space:nowrap;font-size:.72rem">${esc(h[1])}</td>
                 <td style="font-family:monospace;font-size:.7rem;word-break:break-all">${esc(h[3])}</td>
@@ -686,7 +689,7 @@ function renderResults(d) {
         html += secTitle('📧 SMTP AUTH Brute-force — топ IP');
         if (ms.outbound_spike)
             html += `<div class="alert-box error">⚠ Аномальний сплеск вихідних листів: макс. ${ms.hour_max}/год (середнє ${ms.hour_avg}/год)</div>`;
-        html += '<table class="tbl"><tr><th>IP</th><th>Невдалих AUTH</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>IP</th><th>Невдалих AUTH</th></tr>';
         Object.entries(ms.auth_fail_ips).forEach(([ip, cnt]) => {
             const lbl = cnt>500?'badge-crit':(cnt>50?'badge-warn':'badge-ok');
             html += `<tr><td><b>${esc(ip)}</b></td><td><span class="${lbl}">${fmt(cnt)}</span></td></tr>`;
@@ -697,7 +700,7 @@ function renderResults(d) {
     // ── Mail: Топ-10 IP за листами ──
     if (ms && ms.top_ips && Object.keys(ms.top_ips).length) {
         html += secTitle('📬 Mail — Топ-10 IP за кількістю листів');
-        html += '<table class="tbl"><tr><th>#</th><th>IP</th><th>Листів</th><th>Трафік</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>#</th><th>IP</th><th>Листів</th><th>Трафік</th></tr>';
         let i=1;
         Object.entries(ms.top_ips).forEach(([ip, cnt]) => {
             const bytes = ms.traffic_by_ip?.[ip]||0;
@@ -711,7 +714,7 @@ function renderResults(d) {
         html += secTitle('📊 Mail — Трафік по IP (топ-10)');
         const entries = Object.entries(ms.traffic_by_ip).slice(0,10);
         const maxBytes = entries[0]?.[1]||1;
-        html += '<table class="tbl"><tr><th>#</th><th>IP</th><th>Трафік</th><th>Розподіл</th></tr>';
+        html += '<table class="table table-sm table-hover align-middle tbl"><tr><th>#</th><th>IP</th><th>Трафік</th><th>Розподіл</th></tr>';
         entries.forEach(([ip,bytes],i) => {
             const pct = Math.round(bytes/maxBytes*100);
             html += `<tr><td>${i+1}</td><td><b>${esc(ip)}</b></td><td>${fmtB(bytes)}</td>

@@ -1,0 +1,538 @@
+/**
+ * LogPortal — стилі поверх Bootstrap 5.3 (css/bootstrap.min.css).
+ * Вигляд узято з ITSM System і VPN-GW: темне верхнє меню, світлий фон,
+ * картки й таблиці Bootstrap, системний шрифт. Темна тема — штатна
+ * data-bs-theme="dark" Bootstrap (перемикач у меню).
+ *
+ * Тут лише компоненти, яких немає в Bootstrap (картки серверів, прогрес-бари,
+ * модальні вікна аналізу тощо). Кольори — тільки через змінні Bootstrap,
+ * тож вони однаково працюють у світлій і темній темі.
+ */
+
+/* ============================================================
+   Сумісність: старі змінні LogPortal → змінні Bootstrap.
+   На них досі посилаються inline-стилі сторінок (style="color:var(--blue-dark)").
+   ============================================================ */
+:root, [data-bs-theme] {
+    --blue-dark:    var(--bs-primary-text-emphasis);
+    --blue-main:    var(--bs-primary);
+    --blue-mid:     var(--bs-primary);
+    --blue-light:   var(--bs-primary-border-subtle);
+    --blue-pale:    var(--bs-primary-bg-subtle);
+    --blue-ultra:   var(--bs-tertiary-bg);
+    --yellow:       var(--bs-warning);
+    --yellow-dark:  var(--bs-warning-text-emphasis);
+    --green-ok:     var(--bs-success);
+    --green-light:  var(--bs-success-bg-subtle);
+    --red-err:      var(--bs-danger);
+    --red-light:    var(--bs-danger-bg-subtle);
+    --orange-warn:  var(--bs-orange);
+    --orange-light: var(--bs-warning-bg-subtle);
+    --orange-ultra: var(--bs-warning-bg-subtle);
+    --gray-text:    var(--bs-body-color);
+    --gray-dark:    var(--bs-body-color);
+    --gray-mid:     var(--bs-secondary-color);
+    --gray-light:   var(--bs-tertiary-color);
+    --gray-border:  var(--bs-border-color);
+    --gray-bg:      var(--bs-tertiary-bg);
+    --white:        var(--bs-body-bg);
+    --shadow-sm:    var(--bs-box-shadow-sm);
+    --shadow-md:    var(--bs-box-shadow);
+    --shadow-lg:    var(--bs-box-shadow-lg);
+    --radius:       var(--bs-border-radius);
+    --radius-lg:    var(--bs-border-radius-lg);
+    --font-main:    var(--bs-body-font-family);
+    --font-mono:    var(--bs-font-monospace);
+    --transition:   .15s ease;
+}
+
+/* ============================================================
+   Каркас сторінки
+   ============================================================ */
+body { display: flex; flex-direction: column; min-height: 100vh; }
+.page-wrap { display: flex; flex-direction: column; flex: 1 0 auto; }
+body > footer, .page-wrap > footer { margin-top: auto; }
+.page-content, .main-content { flex: 1 0 auto; padding: 1.5rem 0; }
+
+/* Хлібні крихти — дрібний рядок над заголовком, без окремої смуги */
+.breadcrumbs { font-size: .875rem; padding-top: 1rem; color: var(--bs-secondary-color); }
+.breadcrumbs + .page-content, .breadcrumbs + main { padding-top: .5rem; }
+.breadcrumbs a { text-decoration: none; }
+.bc-sep { margin: 0 .4rem; color: var(--bs-tertiary-color); }
+.bc-current { color: var(--bs-secondary-color); }
+
+/* Заголовок сторінки — як <h3 class="mb-4"> у ITSM/VPN-GW */
+.page-title-block, .page-header {
+    display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: .75rem; margin-bottom: 1.5rem;
+}
+.page-title-text h1, .page-header h1, .page-header h2, .page-title { font-size: 1.75rem; font-weight: 500; margin: 0; }
+.page-title-text .subtitle, .page-header .subtitle, .page-subtitle { font-size: .875rem; color: var(--bs-secondary-color); margin-top: .25rem; }
+
+/* ============================================================
+   Картки, кнопки, форми, повідомлення — доповнення до Bootstrap
+   ============================================================ */
+.card-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.card-header-title { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
+.card-header:has(> .card-header-tabs) { display: block; }
+
+.btn { white-space: nowrap; }
+
+.form-group { margin-bottom: 1rem; }
+.form-label .req, .req { color: var(--bs-danger); margin-left: 2px; }
+.form-hint { font-size: .875em; color: var(--bs-secondary-color); margin-top: .25rem; }
+.form-row-3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 1rem; }
+textarea.form-control { resize: vertical; min-height: 80px; }
+
+/* Повідомлення зі значком на початку */
+.alert:has(> .alert-icon) { display: flex; align-items: flex-start; gap: .6rem; }
+.alert-icon { flex-shrink: 0; }
+
+/* Перемикачі-«вкладки» з radio (server_add.php) */
+.radio-tabs { display: flex; border: 1px solid var(--bs-primary); border-radius: var(--bs-border-radius); overflow: hidden; margin-bottom: 1rem; }
+.radio-tab { flex: 1; }
+.radio-tab input { display: none; }
+.radio-tab label {
+    display: flex; align-items: center; justify-content: center; gap: .4rem;
+    padding: .45rem 1rem; color: var(--bs-primary); background: var(--bs-body-bg);
+    cursor: pointer; border-right: 1px solid var(--bs-primary-border-subtle); transition: var(--transition);
+}
+.radio-tab:last-child label { border-right: 0; }
+.radio-tab input:checked + label { background: var(--bs-primary); color: #fff; }
+
+/* Поле завантаження файла ключа */
+.file-drop {
+    border: 2px dashed var(--bs-border-color); border-radius: var(--bs-border-radius);
+    background: var(--bs-tertiary-bg); padding: 1.5rem; text-align: center; cursor: pointer; transition: var(--transition);
+}
+.file-drop:hover, .file-drop.dragover { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+.file-drop input { display: none; }
+.file-drop-icon { font-size: 28px; margin-bottom: .5rem; }
+.file-drop-text { font-size: .875rem; color: var(--bs-secondary-color); }
+.file-drop-text strong { color: var(--bs-primary); }
+.file-name-display {
+    display: none; margin-top: .6rem; padding: .35rem .75rem; font-size: .875rem;
+    background: var(--bs-success-bg-subtle); border: 1px solid var(--bs-success-border-subtle);
+    border-radius: var(--bs-border-radius); color: var(--bs-success-text-emphasis);
+}
+
+/* Сторінка входу (index.php) */
+.auth-panel { display: none; }
+.auth-panel.active { display: block; }
+
+/* ============================================================
+   Сітки
+   ============================================================ */
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+
+/* ============================================================
+   Сервери (servers.php) — картки на кожен сервер
+   ============================================================ */
+.servers-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
+.server-card-wrap {
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius); box-shadow: var(--bs-box-shadow-sm);
+    transition: border-color .15s, box-shadow .15s;
+}
+.server-card-wrap:hover { border-color: var(--bs-primary); box-shadow: 0 .25rem .75rem rgba(var(--bs-primary-rgb), .15); }
+.server-card { display: flex; flex-direction: column; flex: 1; color: inherit; text-decoration: none; }
+.server-card:hover { color: inherit; }
+.server-card-top { padding: 1rem 1rem .75rem; border-bottom: 1px solid var(--bs-border-color-translucent); background: var(--bs-tertiary-bg); }
+.server-card-top-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; }
+.server-icon-wrap {
+    width: 40px; height: 40px; border-radius: var(--bs-border-radius); font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bs-body-bg); border: 1px solid var(--bs-border-color);
+}
+.server-name { font-size: 1rem; font-weight: 600; color: var(--bs-emphasis-color); }
+.server-host { font-size: .8rem; color: var(--bs-secondary-color); font-family: var(--bs-font-monospace); margin-top: 2px; }
+.server-card-body { padding: .85rem 1rem; flex: 1; }
+.server-meta { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.server-meta-row { font-size: .8rem; color: var(--bs-secondary-color); }
+.server-meta-row strong { display: block; color: var(--bs-body-color); font-weight: 600; }
+.server-card-footer { padding: .6rem 1rem; border-top: 1px solid var(--bs-border-color-translucent); display: flex; gap: .5rem; background: var(--bs-tertiary-bg); }
+.server-card-add {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem;
+    height: 100%; padding: 1.1rem .75rem; text-align: center; text-decoration: none;
+    border: 2px dashed var(--bs-border-color); border-radius: var(--bs-border-radius);
+    color: var(--bs-primary); transition: var(--transition);
+}
+.server-card-add:hover { background: var(--bs-light-bg-subtle); border-color: var(--bs-primary); }
+.add-plus {
+    width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; font-size: 18px;
+    display: flex; align-items: center; justify-content: center; background: var(--bs-primary); color: #fff;
+}
+.add-label { font-weight: 600; }
+.add-sublabel { font-size: .8rem; color: var(--bs-secondary-color); }
+
+/* Статус сервера — бейдж у стилі Bootstrap subtle */
+.server-status { display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; font-weight: 600; padding: .2em .65em; border-radius: var(--bs-border-radius-pill); }
+.status-online  { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+.status-offline { background: var(--bs-danger-bg-subtle);  color: var(--bs-danger-text-emphasis); }
+.status-unknown { background: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); }
+.status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.status-online .status-dot, .online-dot { animation: lp-pulse 2s infinite; }
+.online-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--bs-success); margin-right: 4px; }
+@keyframes lp-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+
+/* Порожній стан */
+.empty-state { text-align: center; padding: 3.5rem 1.5rem; color: var(--bs-secondary-color); }
+.empty-icon { font-size: 48px; margin-bottom: 1rem; opacity: .5; }
+.empty-state h3 { font-size: 1.1rem; font-weight: 500; margin-bottom: .5rem; }
+.no-data { text-align: center; padding: 2.5rem; color: var(--bs-secondary-color); }
+
+/* ============================================================
+   Таблиці: розмітка вже має .table .table-sm .table-hover (Bootstrap),
+   тут — лише особливості окремих таблиць
+   ============================================================ */
+.table { font-size: .875rem; }
+.table > thead th, .table > tbody > tr > th { font-weight: 600; white-space: nowrap; }
+.table .num { font-family: var(--bs-font-monospace); }
+.card-body > .table:last-child, .card-body > div > .table:last-child { margin-bottom: 0; }
+.table .mono, .mono { font-family: var(--bs-font-monospace); }
+.data-table .mono { color: var(--bs-secondary-color); }
+
+.mail-table th { cursor: pointer; user-select: none; position: sticky; top: 0; z-index: 2; }
+.mail-table th.sort-asc::after  { content: ' ↑'; color: var(--bs-primary); }
+.mail-table th.sort-desc::after { content: ' ↓'; color: var(--bs-primary); }
+.mail-table td { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-table td.wrap { white-space: normal; word-break: break-all; }
+
+.table-wrap { overflow: auto; max-height: calc(100vh - 380px); border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); }
+.table-wrap > .table { margin-bottom: 0; }
+.table-footer { display: flex; align-items: center; justify-content: space-between; padding: .6rem .25rem; font-size: .875rem; color: var(--bs-secondary-color); }
+
+/* Підсвітка рядків (загрози) — через змінну Bootstrap, щоб працював hover */
+.row-crit > * { --bs-table-bg: var(--bs-danger-bg-subtle); }
+.row-warn > * { --bs-table-bg: var(--bs-warning-bg-subtle); }
+
+/* ============================================================
+   Плитки статистики — як «Огляд» VPN-GW: картка, число, підпис
+   ============================================================ */
+.stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.stat-card, .stat-mini-card, .threat-card, .vpn-card {
+    background: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius); box-shadow: var(--bs-box-shadow-sm); padding: 1rem;
+}
+.stat-card { border-top: 3px solid var(--bs-primary); }
+.stat-card.green  { border-top-color: var(--bs-success); }
+.stat-card.red    { border-top-color: var(--bs-danger); }
+.stat-card.orange { border-top-color: var(--bs-orange); }
+.stat-card.yellow { border-top-color: var(--bs-warning); }
+.stat-label { font-size: .8rem; color: var(--bs-secondary-color); margin-bottom: .35rem; }
+.stat-value { font-size: 1.75rem; font-weight: 500; line-height: 1.1; color: var(--bs-emphasis-color); }
+.stat-sub { font-size: .8rem; color: var(--bs-secondary-color); margin-top: .25rem; }
+
+/* Адмін-панель: міні-плитки */
+.stat-mini { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.stat-mini-card { text-align: center; border-top: 3px solid var(--bs-primary); }
+.stat-mini-val { font-size: 1.75rem; font-weight: 500; color: var(--bs-emphasis-color); }
+.stat-mini-lbl { font-size: .8rem; color: var(--bs-secondary-color); margin-top: 2px; }
+
+/* ============================================================
+   Бейджі. Bootstrap .badge — білий текст на кольоровому тлі;
+   кольорові варіанти LogPortal — у стилі «subtle» (як у ITSM)
+   ============================================================ */
+.badge { font-weight: 600; color: var(--bs-body-color); background: var(--bs-secondary-bg); }
+.badge-2xx, .badge-green, .badge-ok  { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+.badge-3xx, .badge-blue, .badge-info, .badge-svc { background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); }
+.badge-4xx, .badge-orange, .badge-warn { background: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); }
+.badge-5xx, .badge-crit  { background: var(--bs-danger-bg-subtle);  color: var(--bs-danger-text-emphasis); }
+.badge-teal   { background: var(--bs-info-bg-subtle); color: var(--bs-info-text-emphasis); }
+.badge-gray   { background: var(--bs-secondary-bg); color: var(--bs-secondary-color); }
+.badge-active { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); animation: lp-pulse 2s infinite; }
+.badge-crit, .badge-warn, .badge-ok, .badge-svc { display: inline-block; padding: .25em .6em; border-radius: var(--bs-border-radius); font-size: .75em; font-weight: 600; }
+.badge-svc { margin: 1px; }
+
+.role-badge { display: inline-block; padding: .25em .6em; border-radius: var(--bs-border-radius); font-size: .75em; font-weight: 600; }
+.role-admin { background: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); }
+.role-user  { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+
+/* ============================================================
+   Прогрес-бари та діаграми (аналіз, VPN, загрози)
+   ============================================================ */
+.prog-wrap { display: flex; align-items: center; gap: .6rem; margin-bottom: .5rem; }
+.prog-label { font-size: .8rem; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--bs-font-monospace); }
+.prog-track { flex: 1; height: 1rem; background: var(--bs-secondary-bg); border-radius: var(--bs-border-radius); overflow: hidden; }
+.prog-fill { height: 100%; background: var(--bs-primary); transition: width .6s ease; display: flex; align-items: center; justify-content: flex-end; padding-right: 6px; }
+.prog-fill .prog-val { font-size: .7rem; color: #fff; font-weight: 600; white-space: nowrap; }
+.prog-count { font-size: .8rem; color: var(--bs-secondary-color); min-width: 40px; text-align: right; font-family: var(--bs-font-monospace); }
+
+.hour-chart { display: flex; align-items: flex-end; gap: 2px; height: 60px; margin-bottom: 4px; }
+.hour-bar { flex: 1; min-width: 2px; min-height: 2px; position: relative; border-radius: 2px 2px 0 0; background: var(--bs-primary); opacity: .75; }
+.hour-bar:hover { opacity: 1; }
+.hour-bar-tip {
+    display: none; position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 10;
+    background: var(--bs-dark); color: #fff; font-size: .7rem; padding: 3px 7px; border-radius: var(--bs-border-radius-sm); white-space: nowrap;
+}
+.hour-bar:hover .hour-bar-tip { display: block; }
+.day-chart { display: flex; align-items: flex-end; gap: 3px; height: 50px; margin-bottom: 4px; }
+.day-bar { flex: 1; min-width: 4px; border-radius: 2px 2px 0 0; background: var(--bs-primary); opacity: .55; }
+
+.mini-bar-wrap { background: var(--bs-secondary-bg); border-radius: 4px; height: 6px; margin-top: 3px; }
+.mini-bar { height: 6px; border-radius: 4px; background: var(--bs-primary); }
+.risk-bar-wrap { background: var(--bs-secondary-bg); border-radius: 4px; height: 8px; margin-top: 4px; }
+.risk-bar { height: 8px; border-radius: 4px; }
+.risk-critical { background: var(--bs-danger); }
+.risk-high     { background: var(--bs-orange); }
+.risk-medium   { background: var(--bs-warning); }
+.date-bar { display: inline-block; height: 8px; min-width: 2px; border-radius: 4px; background: var(--bs-primary); }
+
+/* ============================================================
+   Заголовки розділів усередині сторінок
+   ============================================================ */
+.section-head-icon { font-size: 1rem; flex-shrink: 0; }
+.section-header { margin: 2rem 0 1rem; }
+.section-title { font-size: 1.1rem; font-weight: 500; margin: 1.5rem 0 .75rem; display: flex; align-items: center; gap: .5rem; }
+.sec-label { font-size: .8rem; font-weight: 600; color: var(--bs-secondary-color); text-transform: uppercase; letter-spacing: .03em; margin: .9rem 0 .5rem; }
+.sec-label:first-child { margin-top: 0; }
+
+/* Спінери (власні; у розмітці та JS використовуються ці класи) */
+.spin {
+    display: inline-block; width: 18px; height: 18px; vertical-align: middle;
+    border: 2px solid var(--bs-border-color); border-top-color: var(--bs-primary); border-radius: 50%;
+    animation: lp-spin .7s linear infinite;
+}
+.spin { width: 22px; height: 22px; border-width: 3px; margin-right: .5rem; }
+@keyframes lp-spin { to { transform: rotate(360deg); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ============================================================
+   Адмін-панель (admin.php)
+   ============================================================ */
+.admin-tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: 1.5rem; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+.admin-tab {
+    padding: .5rem 1rem; margin-bottom: -1px; cursor: pointer; color: var(--bs-link-color);
+    border: var(--bs-border-width) solid transparent; border-radius: var(--bs-border-radius) var(--bs-border-radius) 0 0;
+}
+.admin-tab:hover { border-color: var(--bs-secondary-bg) var(--bs-secondary-bg) var(--bs-border-color); }
+.admin-tab.active { color: var(--bs-emphasis-color); background: var(--bs-body-bg); border-color: var(--bs-border-color) var(--bs-border-color) var(--bs-body-bg); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+.action-btns { display: flex; gap: .35rem; flex-wrap: wrap; }
+.create-form { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.create-form .full { grid-column: 1 / -1; }
+
+/* Невеликі модальні вікна (admin.php) — без JS Bootstrap */
+.mini-modal { display: none; position: fixed; inset: 0; z-index: 1055; align-items: center; justify-content: center; background: rgba(0, 0, 0, .5); }
+.mini-modal.open { display: flex; }
+.mini-modal-box {
+    width: 90%; min-width: 320px; max-width: 460px; padding: 1.5rem;
+    background: var(--bs-body-bg); color: var(--bs-body-color);
+    border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius-lg); box-shadow: var(--bs-box-shadow-lg);
+}
+.mini-modal-title { font-size: 1.25rem; font-weight: 500; margin-bottom: 1rem; }
+.mini-modal-footer { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1.25rem; }
+
+/* ============================================================
+   Файли журналів (logs.php) та вікно прогресу аналізу
+   ============================================================ */
+.log-item {
+    display: flex; align-items: center; gap: .6rem; padding: .5rem .75rem; cursor: pointer; user-select: none;
+    border: 1px solid transparent; border-radius: var(--bs-border-radius); transition: background .1s;
+}
+.log-item:hover { background: var(--bs-tertiary-bg); }
+.log-item.selected { background: var(--bs-primary-bg-subtle); border-color: var(--bs-primary-border-subtle); }
+.log-item input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; accent-color: var(--bs-primary); flex-shrink: 0; }
+.log-item-icon { font-size: 18px; flex-shrink: 0; }
+.log-item-name { font-size: .875rem; font-weight: 600; font-family: var(--bs-font-monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-item-path { font-size: .75rem; color: var(--bs-secondary-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-item-size { font-size: .8rem; color: var(--bs-secondary-color); white-space: nowrap; flex-shrink: 0; margin-left: auto; }
+.group-header {
+    font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--bs-secondary-color);
+    padding: .6rem .75rem .25rem; border-bottom: 1px solid var(--bs-border-color); margin-top: .25rem;
+}
+.group-header:first-child { margin-top: 0; }
+
+.analyze-bar {
+    position: sticky; bottom: 0; z-index: 10; display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem;
+    background: var(--bs-body-bg); border-top: 1px solid var(--bs-border-color); box-shadow: 0 -.25rem .75rem rgba(0, 0, 0, .06);
+}
+.analyze-bar .sel-count { font-size: .875rem; color: var(--bs-secondary-color); flex: 1; }
+.analyze-bar .sel-count strong { color: var(--bs-emphasis-color); }
+
+
+.modal-overlay { display: none; position: fixed; inset: 0; z-index: 1055; align-items: center; justify-content: center; background: rgba(0, 0, 0, .5); }
+.modal-overlay.active { display: flex; }
+.modal-box {
+    width: 90%; min-width: 360px; max-width: 520px; padding: 1.75rem 2rem;
+    background: var(--bs-body-bg); color: var(--bs-body-color);
+    border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius-lg); box-shadow: var(--bs-box-shadow-lg);
+}
+.modal-box .modal-title { font-size: 1.25rem; font-weight: 500; margin-bottom: 1.25rem; display: flex; align-items: center; gap: .6rem; }
+.modal-spinner { width: 22px; height: 22px; flex-shrink: 0; border: 3px solid var(--bs-border-color); border-top-color: var(--bs-primary); border-radius: 50%; animation: lp-spin .7s linear infinite; }
+.modal-steps { list-style: none; padding: 0; margin: 0 0 1.25rem; display: flex; flex-direction: column; gap: .35rem; }
+.modal-step { display: flex; align-items: center; gap: .6rem; font-size: .9rem; color: var(--bs-secondary-color); padding: .45rem .75rem; border-radius: var(--bs-border-radius); }
+.modal-step.active { background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); font-weight: 600; }
+.modal-step.done { color: var(--bs-success-text-emphasis); }
+.modal-step.done .step-icon::before { content: '✓'; }
+.modal-step.active .step-icon { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--bs-primary); border-top-color: transparent; border-radius: 50%; animation: lp-spin .6s linear infinite; }
+.modal-step.pending .step-icon::before { content: '○'; opacity: .35; }
+.step-icon { width: 18px; text-align: center; flex-shrink: 0; }
+.modal-files { background: var(--bs-tertiary-bg); border-radius: var(--bs-border-radius); padding: .6rem .85rem; font-size: .8rem; font-family: var(--bs-font-monospace); color: var(--bs-secondary-color); max-height: 80px; overflow-y: auto; }
+.modal-bar-wrap { height: 6px; background: var(--bs-secondary-bg); border-radius: 3px; overflow: hidden; margin-top: 1rem; }
+.modal-bar-fill { height: 100%; width: 0; background: var(--bs-primary); transition: width .4s ease; }
+
+/* ============================================================
+   Аналіз (analyze.php)
+   ============================================================ */
+.attack-hits { overflow: auto; max-height: 280px; }
+.files-list { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .25rem; }
+.file-chip, .date-chip { display: inline-flex; align-items: center; gap: 4px; padding: .2em .65em; border-radius: var(--bs-border-radius-pill); font-size: .8rem; }
+.file-chip { font-family: var(--bs-font-monospace); background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); border: 1px solid var(--bs-primary-border-subtle); }
+.date-chip { background: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); border: 1px solid var(--bs-warning-border-subtle); }
+
+/* ============================================================
+   Пошук пошти (mail_search.php)
+   ============================================================ */
+.ms-sent     { color: var(--bs-success); font-weight: 600; }
+.ms-bounced  { color: var(--bs-danger); font-weight: 600; }
+.ms-deferred { color: var(--bs-orange); font-weight: 600; }
+.ms-expired  { color: var(--bs-secondary-color); font-weight: 600; }
+
+.filter-panel {
+    background: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius); padding: 1rem 1.25rem; margin-bottom: 1rem; box-shadow: var(--bs-box-shadow-sm);
+}
+.filter-grid { display: grid; grid-template-columns: 1fr 1fr 140px 140px auto; gap: .75rem; align-items: end; }
+
+.mail-stats-row { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .85rem; }
+.mail-stat-chip {
+    padding: .3rem .85rem; border-radius: var(--bs-border-radius-pill); font-size: .8rem; font-weight: 600; cursor: pointer;
+    border: 1px solid var(--bs-border-color); background: var(--bs-body-bg); transition: var(--transition);
+}
+.mail-stat-chip:hover { border-color: var(--bs-primary); }
+.mail-stat-chip.active { background: var(--bs-primary); border-color: var(--bs-primary); color: #fff; }
+.chip-sent     { border-color: var(--bs-success); color: var(--bs-success); }
+.chip-bounced  { border-color: var(--bs-danger);  color: var(--bs-danger); }
+.chip-deferred { border-color: var(--bs-orange);  color: var(--bs-orange); }
+.chip-expired  { border-color: var(--bs-secondary-color); color: var(--bs-secondary-color); }
+.chip-sent.active    { background: var(--bs-success); border-color: var(--bs-success); color: #fff; }
+.chip-bounced.active { background: var(--bs-danger);  border-color: var(--bs-danger);  color: #fff; }
+
+.detail-panel {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 1045; width: 400px; max-width: 100vw; overflow-y: auto; padding: 1.5rem 1.25rem;
+    background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-lg); transform: translateX(100%); transition: transform .25s ease;
+}
+.detail-panel.open { transform: translateX(0); }
+.detail-close { position: absolute; top: .85rem; right: .85rem; cursor: pointer; font-size: 1.2rem; color: var(--bs-secondary-color); padding: 4px 8px; border-radius: var(--bs-border-radius); }
+.detail-close:hover { background: var(--bs-tertiary-bg); }
+.detail-row { display: flex; gap: .6rem; padding: .45rem 0; border-bottom: 1px solid var(--bs-border-color); font-size: .875rem; }
+.detail-lbl { color: var(--bs-secondary-color); min-width: 80px; font-weight: 600; }
+.detail-val { word-break: break-all; }
+
+/* ============================================================
+   Сервери: вікно прогресу підключення (servers.php)
+   ============================================================ */
+.conn-overlay { display: none; position: fixed; inset: 0; z-index: 1055; align-items: center; justify-content: center; background: rgba(0, 0, 0, .5); }
+.conn-overlay.open { display: flex; }
+.conn-box {
+    width: 100%; max-width: 440px; padding: 1.5rem 1.75rem 1.25rem;
+    background: var(--bs-body-bg); color: var(--bs-body-color);
+    border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius-lg); box-shadow: var(--bs-box-shadow-lg);
+}
+.conn-head { display: flex; align-items: center; gap: .85rem; margin-bottom: 1.25rem; }
+.conn-icon { width: 44px; height: 44px; flex-shrink: 0; border-radius: var(--bs-border-radius); font-size: 22px; display: flex; align-items: center; justify-content: center; background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); }
+.conn-head-info { flex: 1; min-width: 0; }
+.conn-name { font-size: 1.1rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conn-host { font-size: .8rem; color: var(--bs-secondary-color); font-family: var(--bs-font-monospace); margin-top: 2px; }
+.conn-type-badge { flex-shrink: 0; padding: .25em .7em; border-radius: var(--bs-border-radius-pill); font-size: .75rem; font-weight: 600; background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); }
+.conn-steps { display: flex; flex-direction: column; margin-bottom: 1.25rem; }
+.conn-step { display: flex; align-items: center; gap: .75rem; padding: .55rem 0; border-bottom: 1px solid var(--bs-border-color); opacity: .4; transition: opacity .3s; }
+.conn-step:last-child { border-bottom: 0; }
+.conn-step.active, .conn-step.done { opacity: 1; }
+.conn-step-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: var(--bs-border-color); }
+.conn-step.active .conn-step-dot { background: var(--bs-primary); box-shadow: 0 0 0 3px rgba(var(--bs-primary-rgb), .25); }
+.conn-step.done .conn-step-dot { background: var(--bs-success); }
+.conn-step-body { display: flex; align-items: center; justify-content: space-between; flex: 1; }
+.conn-step-label { font-size: .875rem; }
+.conn-step.active .conn-step-label { font-weight: 600; }
+.conn-step.done .conn-step-label { color: var(--bs-success-text-emphasis); }
+.conn-step.done .conn-step-label::after { content: " ✓"; }
+.conn-step-spin { width: 14px; height: 14px; flex-shrink: 0; border-radius: 50%; border: 2px solid transparent; }
+.conn-step.active .conn-step-spin { border-color: var(--bs-border-color); border-top-color: var(--bs-primary); animation: lp-spin .6s linear infinite; }
+.conn-bar-wrap { height: 8px; background: var(--bs-secondary-bg); border-radius: 4px; overflow: hidden; margin-bottom: .6rem; }
+.conn-bar-fill { height: 100%; width: 0; background: var(--bs-primary); transition: width .25s ease; }
+.conn-bar-labels { display: flex; justify-content: space-between; font-size: .8rem; color: var(--bs-secondary-color); }
+#connPct { font-weight: 600; color: var(--bs-primary); }
+
+/* ============================================================
+   Загрози (threats.php)
+   ============================================================ */
+.threat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 1.5rem; }
+.threat-card.critical { border-left: 4px solid var(--bs-danger); }
+.threat-card.high     { border-left: 4px solid var(--bs-orange); }
+.threat-card.medium   { border-left: 4px solid var(--bs-warning); }
+.threat-card.low      { border-left: 4px solid var(--bs-success); }
+.threat-title { font-size: .8rem; color: var(--bs-secondary-color); margin-bottom: .25rem; }
+.threat-val { font-size: 1.75rem; font-weight: 500; line-height: 1.1; }
+.threat-sub { font-size: .8rem; color: var(--bs-secondary-color); margin-top: .25rem; }
+
+.alert-box { padding: .75rem 1rem; border-radius: var(--bs-border-radius); margin-bottom: 1rem; border: 1px solid transparent; }
+.alert-box.success { background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle); color: var(--bs-success-text-emphasis); }
+.alert-box.error   { background: var(--bs-danger-bg-subtle);  border-color: var(--bs-danger-border-subtle);  color: var(--bs-danger-text-emphasis); }
+.alert-box.info    { background: var(--bs-info-bg-subtle);    border-color: var(--bs-info-border-subtle);    color: var(--bs-info-text-emphasis); }
+
+.srv-select { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.srv-select select { min-width: 220px; width: auto; }
+
+.file-picker-block {
+    background: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius); box-shadow: var(--bs-box-shadow-sm); padding: 1rem; margin-bottom: 1.25rem;
+}
+.file-picker-title { font-weight: 500; margin-bottom: .6rem; display: flex; align-items: center; gap: .4rem; }
+.file-picker-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.file-list-box { border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); max-height: 200px; overflow-y: auto; background: var(--bs-tertiary-bg); }
+.file-item { display: flex; align-items: center; gap: .5rem; padding: .3rem .6rem; border-bottom: 1px solid var(--bs-border-color-translucent); font-size: .825rem; cursor: pointer; }
+.file-item:hover { background: var(--bs-primary-bg-subtle); }
+.file-item input[type=checkbox] { cursor: pointer; accent-color: var(--bs-primary); }
+.file-item-name { flex: 1; font-family: var(--bs-font-monospace); }
+.file-item-sz  { color: var(--bs-secondary-color); font-size: .75rem; white-space: nowrap; }
+.fp-sub { font-size: .75rem; font-weight: 600; color: var(--bs-secondary-color); padding: .25rem .6rem; background: var(--bs-secondary-bg); border-bottom: 1px solid var(--bs-border-color); }
+.picker-loading, .results-loading { padding: 1.25rem; text-align: center; color: var(--bs-secondary-color); }
+.sel-all-btn { margin-left: auto; padding: 0; border: 0; background: none; color: var(--bs-link-color); font-size: .8rem; cursor: pointer; }
+#results-section { margin-top: 1.5rem; }
+
+/* ============================================================
+   VPN (vpn.php)
+   ============================================================ */
+.vpn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.vpn-card.blue   { border-left: 4px solid var(--bs-primary); }
+.vpn-card.green  { border-left: 4px solid var(--bs-success); }
+.vpn-card.purple { border-left: 4px solid var(--bs-purple); }
+.vpn-card.orange { border-left: 4px solid var(--bs-orange); }
+.vpn-card.teal   { border-left: 4px solid var(--bs-teal); }
+.vpn-card.active { border-left: 4px solid var(--bs-success); background: var(--bs-success-bg-subtle); }
+.vpn-title { font-size: .8rem; color: var(--bs-secondary-color); margin-bottom: .35rem; }
+.vpn-val { font-size: 1.75rem; font-weight: 500; line-height: 1.1; }
+.vpn-sub { font-size: .8rem; color: var(--bs-secondary-color); margin-top: .25rem; }
+
+/* ============================================================
+   Дрібні утиліти з попередньої версії, які ще використовує розмітка
+   ============================================================ */
+.flex { display: flex; }
+
+/* ============================================================
+   Адаптивність
+   ============================================================ */
+@media (max-width: 1199.98px) { .servers-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 991.98px) {
+    .grid-2, .form-row-3, .file-picker-grid { grid-template-columns: 1fr; }
+    .servers-grid, .threat-grid, .filter-grid, .stats-row { grid-template-columns: 1fr 1fr; }
+    .add-form-grid { grid-template-columns: 1fr 1fr !important; }
+}
+@media (max-width: 575.98px) {
+    .servers-grid, .threat-grid, .filter-grid, .create-form { grid-template-columns: 1fr; }
+    .add-form-grid { grid-template-columns: 1fr !important; }
+    .page-title-block { align-items: flex-start; }
+}
+
+/* Друк звіту: без меню та кнопок */
+@media print {
+    nav.navbar, footer, .breadcrumbs, .analyze-bar, .btn { display: none !important; }
+    body { background: #fff !important; }
+}

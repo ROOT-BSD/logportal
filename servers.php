@@ -36,15 +36,16 @@ function statusLabel(string $s): string {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Сервери — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
+<body class="bg-body-tertiary">
 <div class="page-wrap">
 
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'servers'); ?>
+<?php renderNav($user, 'servers'); ?>
 
   <!-- Breadcrumb -->
   <div class="breadcrumbs">
@@ -131,12 +132,12 @@ function statusLabel(string $s): string {
               </div>
             </a>
             <!-- Action footer -->
-            <div class="server-card-footer" style="background:var(--white);border:1px solid var(--gray-border);border-top:none;border-radius:0 0 var(--radius-lg) var(--radius-lg);padding:10px 12px;display:flex;gap:8px">
-              <a href="logs.php?sid=<?= $s['id'] ?>" class="btn btn-outline btn-sm" style="flex:1;justify-content:center">
+            <div class="server-card-footer">
+              <a href="logs.php?sid=<?= $s['id'] ?>" class="btn btn-outline-primary btn-sm flex-fill">
                 📂 Відкрити логи
               </a>
-              <a href="server_add.php?edit=<?= $s['id'] ?>" class="btn btn-outline btn-sm" title="Редагувати">✏</a>
-              <button class="btn btn-danger btn-sm"
+              <a href="server_add.php?edit=<?= $s['id'] ?>" class="btn btn-outline-primary btn-sm" title="Редагувати">✏</a>
+              <button class="btn btn-outline-danger btn-sm"
                       onclick="confirmDelete(<?= $s['id'] ?>, '<?= htmlspecialchars(addslashes($s['name'])) ?>')"
                       title="Видалити">🗑</button>
             </div>
@@ -210,7 +211,7 @@ function statusLabel(string $s): string {
 </form>
 
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 
 const SERVERS = <?php echo json_encode(array_map(fn($s) => [
   'id'          => (int)$s['id'],

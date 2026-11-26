@@ -2,6 +2,7 @@
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/ssh.php';
 require_once __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/maintenance.php';
 requireAuth();
 sendSecurityHeaders();
 $user = currentUser();
@@ -11,8 +12,95 @@ $db  = getDB();
 $msg = '';
 $err = '';
 
+// Повідомлення після перенаправлення (PRG) — резервні копії та оновлення
+if (!empty($_SESSION['admin_flash'])) {
+    [$fk, $ft] = $_SESSION['admin_flash'];
+    unset($_SESSION['admin_flash']);
+    if ($fk === 'ok') $msg = $ft; else $err = $ft;
+}
+function adminRedirect(string $tab, bool $ok, string $text): never {
+    $_SESSION['admin_flash'] = [$ok ? 'ok' : 'err', $text];
+    header('Location: admin.php?tab=' . rawurlencode($tab));
+    exit;
+}
+
+// ── Завантаження резервної копії (GET, лише адміністратор) ──
+if (isset($_GET['download_backup'])) {
+    $bp = lpBackupPath((string)$_GET['download_backup']);
+    if ($bp === null) { http_response_code(404); exit('Копію не знайдено'); }
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="' . basename($bp) . '"');
+    header('Content-Length: ' . filesize($bp));
+    header('Cache-Control: no-store');
+    readfile($bp);
+    exit;
+}
+
 // ── Дії ──
 $action = $_POST['action'] ?? '';
+$tabs   = ['users', 'servers', 'create', 'backups', 'update'];
+$activeTab = in_array($_GET['tab'] ?? '', $tabs, true) ? $_GET['tab'] : 'users';
+
+// Усі POST-дії адмін-панелі — лише з CSRF-токеном сесії
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrfValid()) {
+    $tooBig = empty($_POST) && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0;
+    $why = $tooBig
+        ? 'Запит більший за post_max_size у php.ini (' . ini_get('post_max_size') . ') — збільште ліміт для завантаження архіву'
+        : 'Сторінка застаріла (CSRF-токен). Оновіть сторінку та повторіть дію.';
+    if (in_array($action, ['detect_gateway', 'save_gateway'], true)) {
+        header('Content-Type: application/json');
+        echo json_encode(['ok' => false, 'error' => $why]); exit;
+    }
+    $err = $why;
+    $action = '';
+    if ($tooBig) $activeTab = 'update';
+}
+
+// ── Резервні копії ──
+if ($action === 'backup_create') {
+    $r = lpBackupCreate('manual', $user['username']);
+    adminRedirect('backups', $r['ok'], $r['ok'] ? "Резервну копію створено: {$r['name']} (" . lpFmtSize($r['size']) . ')' : 'Копію не створено: ' . $r['error']);
+}
+if ($action === 'backup_delete') {
+    $name = (string)($_POST['name'] ?? '');
+    $ok = lpBackupDelete($name);
+    if ($ok) lpMaintLog('backup', $user['username'], true, LP_VERSION, "Видалено $name");
+    adminRedirect('backups', $ok, $ok ? "Копію $name видалено" : 'Копію не знайдено');
+}
+if ($action === 'backup_settings') {
+    $p1 = (string)($_POST['backup_password'] ?? '');
+    $p2 = (string)($_POST['backup_password2'] ?? '');
+    $keep = max(1, min(100, (int)($_POST['backup_keep'] ?? LP_BACKUP_KEEP_DEF)));
+    if ($p1 !== '' || $p2 !== '') {
+        if ($p1 !== $p2)        adminRedirect('backups', false, 'Паролі не збігаються');
+        if (strlen($p1) < 10)   adminRedirect('backups', false, 'Пароль копій — мінімум 10 символів');
+        lpSetSetting('backup_password', encrypt($p1));
+    }
+    lpSetSetting('backup_keep', (string)$keep);
+    adminRedirect('backups', true, 'Налаштування резервних копій збережено');
+}
+
+// ── Оновлення ПЗ ──
+if ($action === 'update_apply') {
+    $f = $_FILES['archive'] ?? null;
+    if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        adminRedirect('update', false, 'Архів: ' . lpUploadError((int)($f['error'] ?? UPLOAD_ERR_NO_FILE)));
+    }
+    if (strtolower(pathinfo((string)$f['name'], PATHINFO_EXTENSION)) !== 'zip') adminRedirect('update', false, 'Потрібен ZIP-архів релізу');
+    if ($f['size'] > LP_UPDATE_MAX_MB * 1024 * 1024) adminRedirect('update', false, 'Архів більший за ' . LP_UPDATE_MAX_MB . ' МБ');
+    $sha = null;
+    $cf = $_FILES['checksum'] ?? null;
+    if ($cf && ($cf['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && $cf['size'] < 4096) {
+        $sha = lpParseSha256((string)file_get_contents($cf['tmp_name']));
+    }
+    $sha ??= lpParseSha256((string)($_POST['sha256'] ?? ''));
+    if ($sha === null) adminRedirect('update', false, 'Вкажіть SHA-256 архіву: файл .sha256 або 64 шістнадцяткові символи');
+
+    @set_time_limit(300);
+    $r = lpUpdateApply($f['tmp_name'], $sha, !empty($_POST['allow_same']), $user['username']);
+    adminRedirect('update', $r['ok'], $r['message']);
+}
 
 if ($action === 'save_settings') {
     $smtpHost = trim($_POST['smtp_host'] ?? '');
@@ -32,17 +120,13 @@ if ($action === 'save_settings') {
     if ($orgName !== '') $stmt->execute(['org_name', $orgName]);
     $msg = 'Налаштування збережено';
 }
-function _getSetting(PDO $db, string $key): string {
-    $r = $db->query("SELECT value FROM settings WHERE key='$key'");
-    return $r ? ($r->fetchColumn() ?: '') : '';
-}
-$smtpHost = _getSetting($db, 'smtp_host');
-$smtpPort = _getSetting($db, 'smtp_port') ?: '25';
-$smtpUser = _getSetting($db, 'smtp_user');
-$smtpPassEnc = _getSetting($db, 'smtp_pass');
-$smtpFrom = _getSetting($db, 'smtp_from');
-$alertTo  = _getSetting($db, 'alert_to');
-$orgName  = _getSetting($db, 'org_name') ?: 'УІТ НКРЕКП';
+$smtpHost = lpSetting('smtp_host');
+$smtpPort = lpSetting('smtp_port') ?: '25';
+$smtpUser = lpSetting('smtp_user');
+$smtpPassEnc = lpSetting('smtp_pass');
+$smtpFrom = lpSetting('smtp_from');
+$alertTo  = lpSetting('alert_to');
+$orgName  = lpSetting('org_name') ?: 'УІТ НКРЕКП';
 
 if ($action === 'delete_user') {
     $uid = (int)($_POST['uid'] ?? 0);
@@ -101,8 +185,6 @@ elseif ($action === 'create_user') {
     header('Content-Type: application/json');
     $sid = (int)($_POST['sid'] ?? 0);
     if (!$sid) { echo json_encode(['ok'=>false,'error'=>'Не вказано сервер']); exit; }
-    $srv = $db->prepare("SELECT * FROM servers WHERE id=?")->execute([$sid]) ?
-           $db->prepare("SELECT * FROM servers WHERE id=?")->execute([$sid]) : null;
     $srvRow = $db->prepare("SELECT * FROM servers WHERE id=?");
     $srvRow->execute([$sid]);
     $srvRow = $srvRow->fetch(PDO::FETCH_ASSOC);
@@ -159,15 +241,16 @@ $stats = $db->query("
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Адмінка — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
+<body class="bg-body-tertiary">
 <div class="page-wrap">
 
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'admin'); ?>
+<?php renderNav($user, 'admin'); ?>
 <div class="breadcrumbs"><div class="container">
   <a href="servers.php">Головна</a><span class="bc-sep">›</span>
   <span class="bc-current">Адміністрування</span>
@@ -188,7 +271,7 @@ $stats = $db->query("
 </div>
 <?php endif; ?>
 <?php if ($err): ?>
-<div class="alert alert-error" style="margin-bottom:16px">
+<div class="alert alert-danger" style="margin-bottom:16px">
   <span class="alert-icon">✕</span> <?= htmlspecialchars($err) ?>
 </div>
 <?php endif; ?>
@@ -224,20 +307,23 @@ $stats = $db->query("
 </div>
 
 <!-- Вкладки -->
+<?php $tabCls = fn(string $t) => $activeTab === $t ? ' active' : ''; ?>
 <div class="admin-tabs">
-  <div class="admin-tab active" onclick="switchTab('users')">👤 Користувачі (<?= count($users) ?>)</div>
-  <div class="admin-tab" onclick="switchTab('servers')">🖥 Сервери (<?= count($servers) ?>)</div>
-  <div class="admin-tab" onclick="switchTab('create')">➕ Новий користувач</div>
+  <div class="admin-tab<?= $tabCls('users') ?>" data-tab="users" onclick="switchTab('users')">👤 Користувачі (<?= count($users) ?>)</div>
+  <div class="admin-tab<?= $tabCls('servers') ?>" data-tab="servers" onclick="switchTab('servers')">🖥 Сервери (<?= count($servers) ?>)</div>
+  <div class="admin-tab<?= $tabCls('create') ?>" data-tab="create" onclick="switchTab('create')">➕ Новий користувач</div>
+  <div class="admin-tab<?= $tabCls('backups') ?>" data-tab="backups" onclick="switchTab('backups')">💾 Резервні копії</div>
+  <div class="admin-tab<?= $tabCls('update') ?>" data-tab="update" onclick="switchTab('update')">🔄 Оновлення</div>
 </div>
 
 <!-- TAB: Користувачі -->
-<div class="tab-panel active" id="tab-users">
+<div class="tab-panel<?= $tabCls('users') ?>" id="tab-users">
   <div class="card">
     <div class="card-header">
       <div class="card-header-title">👤 Список користувачів</div>
     </div>
     <div class="card-body" style="padding:0;overflow-x:auto">
-      <table class="users-table">
+      <table class="table table-sm table-hover align-middle users-table">
         <thead>
           <tr>
             <th>#</th><th>Логін</th><th>Email</th><th>Роль</th>
@@ -264,9 +350,9 @@ $stats = $db->query("
           <td>
             <?php if ($u['id'] != $user['id']): ?>
             <div class="action-btns">
-              <button class="btn-info"    onclick="openRoleModal(<?= $u['id'] ?>, '<?= $u['username'] ?>', '<?= $u['role'] ?>')">✏ Роль</button>
-              <button class="btn-warning" onclick="openPassModal(<?= $u['id'] ?>, '<?= $u['username'] ?>')">🔑 Пароль</button>
-              <button class="btn-danger"  onclick="openDelModal(<?= $u['id'] ?>, '<?= htmlspecialchars($u['username']) ?>', <?= $u['srv_count'] ?>)">✕ Видалити</button>
+              <button class="btn btn-sm btn-outline-info"    onclick="openRoleModal(<?= $u['id'] ?>, '<?= $u['username'] ?>', '<?= $u['role'] ?>')">✏ Роль</button>
+              <button class="btn btn-sm btn-outline-warning" onclick="openPassModal(<?= $u['id'] ?>, '<?= $u['username'] ?>')">🔑 Пароль</button>
+              <button class="btn btn-sm btn-outline-danger"  onclick="openDelModal(<?= $u['id'] ?>, '<?= htmlspecialchars($u['username']) ?>', <?= $u['srv_count'] ?>)">✕ Видалити</button>
             </div>
             <?php else: ?>
               <span style="font-size:.75rem;color:var(--gray-light)">—</span>
@@ -281,17 +367,17 @@ $stats = $db->query("
 </div>
 
 <!-- TAB: Сервери -->
-<div class="tab-panel" id="tab-servers">
+<div class="tab-panel<?= $tabCls('servers') ?>" id="tab-servers">
   <div class="card">
     <div class="card-header">
       <div class="card-header-title">🖥 Усі сервери</div>
-      <form method="POST" onsubmit="return confirm('Очистити ВСІ сесії аналізу?')">
+      <form method="POST" onsubmit="return confirm('Очистити ВСІ сесії аналізу?')"><?= csrfField() ?>
         <input type="hidden" name="action" value="clear_sessions">
-        <button type="submit" class="btn btn-outline btn-sm" style="color:var(--orange-warn)">🗑 Очистити всі сесії</button>
+        <button type="submit" class="btn btn-outline-primary btn-sm" style="color:var(--orange-warn)">🗑 Очистити всі сесії</button>
       </form>
     </div>
     <div class="card-body" style="padding:0;overflow-x:auto">
-      <table class="servers-table">
+      <table class="table table-sm table-hover align-middle servers-table">
         <thead>
           <tr>
             <th>#</th><th>Назва</th><th>Хост</th><th>Порт</th>
@@ -340,13 +426,13 @@ $stats = $db->query("
           <td>
             <div class="action-btns">
               <?php if ($srv['sess_count'] > 0): ?>
-              <form method="POST" style="display:inline" onsubmit="return confirm('Очистити сесії сервера?')">
+              <form method="POST" style="display:inline" onsubmit="return confirm('Очистити сесії сервера?')"><?= csrfField() ?>
                 <input type="hidden" name="action" value="clear_sessions">
                 <input type="hidden" name="sid" value="<?= $srv['id'] ?>">
-                <button type="submit" class="btn-warning">🗑 Сесії</button>
+                <button type="submit" class="btn btn-sm btn-outline-warning">🗑 Сесії</button>
               </form>
               <?php endif; ?>
-              <button class="btn-danger" onclick="openDelSrvModal(<?= $srv['id'] ?>, '<?= htmlspecialchars($srv['name']) ?>')">✕ Видалити</button>
+              <button class="btn btn-sm btn-outline-danger" onclick="openDelSrvModal(<?= $srv['id'] ?>, '<?= htmlspecialchars($srv['name']) ?>')">✕ Видалити</button>
             </div>
           </td>
         </tr>
@@ -358,11 +444,11 @@ $stats = $db->query("
 </div>
 
 <!-- TAB: Новий користувач -->
-<div class="tab-panel" id="tab-create">
+<div class="tab-panel<?= $tabCls('create') ?>" id="tab-create">
   <div class="card" style="max-width:560px">
     <div class="card-header"><div class="card-header-title">➕ Створити користувача</div></div>
     <div class="card-body" style="padding:20px">
-      <form method="POST">
+      <form method="POST"><?= csrfField() ?>
         <input type="hidden" name="action" value="create_user">
         <div class="create-form">
           <div>
@@ -397,12 +483,224 @@ $stats = $db->query("
   </div>
 </div>
 
+<?php
+$backups   = lpBackupList();
+$bkHist    = lpMaintHistory('backup');
+$upHist    = lpMaintHistory('update');
+$hasBkPass = lpBackupPassword() !== '';
+$zipWhy    = lpZipMissing();
+$appRoot   = lpRoot();
+$codeWritable = is_writable($appRoot) && is_writable(__FILE__) && is_writable($appRoot . '/includes/layout.php');
+$phpUser   = function_exists('posix_geteuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data';
+$kinds     = ['manual' => 'вручну', 'auto' => 'за розкладом', 'preupdate' => 'перед оновленням'];
+$iniMb     = static function (string $v): int { $n = (int)$v; return match (strtolower(substr(trim($v), -1))) { 'g' => $n * 1024, 'k' => intdiv($n, 1024), 'm' => $n, default => intdiv($n, 1048576) }; };
+$uploadMb  = min(LP_UPDATE_MAX_MB, $iniMb((string)ini_get('upload_max_filesize')), $iniMb((string)ini_get('post_max_size')));
+?>
+<!-- TAB: Резервні копії -->
+<div class="tab-panel<?= $tabCls('backups') ?>" id="tab-backups">
+<?php if ($zipWhy !== null): ?>
+  <div class="alert alert-danger"><?= htmlspecialchars($zipWhy) ?></div>
+<?php endif; ?>
+<?php if (!$hasBkPass): ?>
+  <div class="alert alert-warning">Не задано пароль шифрування — копії не створюються. Задайте його в блоці «Пароль і зберігання» нижче.</div>
+<?php endif; ?>
+  <div class="d-flex flex-wrap align-items-center gap-3 mb-4">
+    <span class="text-muted">Зберігається <?= lpBackupKeep() ?> останніх копій кожного типу · каталог <code><?= htmlspecialchars(lpBackupDir()) ?></code></span>
+    <form method="POST" class="m-0"><?= csrfField() ?>
+      <input type="hidden" name="action" value="backup_create">
+      <button type="submit" class="btn btn-primary btn-sm"<?= $hasBkPass && $zipWhy === null ? '' : ' disabled' ?>>Створити копію зараз</button>
+    </form>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header">Збережені копії</div>
+    <div class="card-body">
+<?php if (!$backups): ?>
+      <p class="text-muted mb-2">Копій ще немає.</p>
+<?php else: ?>
+      <div class="table-responsive">
+      <table class="table table-sm align-middle">
+        <thead><tr><th>Файл</th><th>Тип</th><th>Створено</th><th>Розмір</th><th></th></tr></thead>
+        <tbody>
+<?php foreach ($backups as $b): ?>
+          <tr>
+            <td><code><?= htmlspecialchars($b['name']) ?></code></td>
+            <td><?= $kinds[$b['kind']] ?? '' ?></td>
+            <td class="text-nowrap"><?= date('d.m.Y H:i', $b['mtime']) ?></td>
+            <td class="text-nowrap"><?= lpFmtSize($b['size']) ?></td>
+            <td class="text-end text-nowrap">
+              <a href="admin.php?download_backup=<?= rawurlencode($b['name']) ?>" class="btn btn-outline-primary btn-sm">Завантажити</a>
+              <form method="POST" class="d-inline" onsubmit="return confirm('Видалити копію <?= htmlspecialchars($b['name']) ?>?')"><?= csrfField() ?>
+                <input type="hidden" name="action" value="backup_delete">
+                <input type="hidden" name="name" value="<?= htmlspecialchars($b['name']) ?>">
+                <button type="submit" class="btn btn-outline-danger btn-sm">Видалити</button>
+              </form>
+            </td>
+          </tr>
+<?php endforeach; ?>
+        </tbody>
+      </table>
+      </div>
+<?php endif; ?>
+      <p class="form-text mb-0">Копія — ZIP, зашифрований AES-256 (відкривається 7-Zip). Містить код застосунку, базу даних
+        (SSH-паролі в ній зашифровані ключем з <code>config.php</code>), SSH-ключі з <code>uploads/keys/</code> та <code>config.php</code>.
+        Зберігайте завантажені копії поза сервером.</p>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col-lg-6 mb-4">
+      <div class="card h-100">
+        <div class="card-header">Пароль і зберігання</div>
+        <div class="card-body">
+          <form method="POST" autocomplete="off"><?= csrfField() ?>
+            <input type="hidden" name="action" value="backup_settings">
+            <div class="row g-2 mb-3">
+              <div class="col-sm-6">
+                <label class="form-label" for="bk_pass">Пароль шифрування копій</label>
+                <input type="password" id="bk_pass" name="backup_password" class="form-control" minlength="10" autocomplete="new-password"
+                       placeholder="<?= $hasBkPass ? '•••••••• (не змінювати)' : 'мінімум 10 символів' ?>">
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label" for="bk_pass2">Повтор пароля</label>
+                <input type="password" id="bk_pass2" name="backup_password2" class="form-control" autocomplete="new-password">
+              </div>
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="bk_keep">Скільки копій зберігати</label>
+              <input type="number" id="bk_keep" name="backup_keep" class="form-control" style="max-width:120px" min="1" max="100" value="<?= lpBackupKeep() ?>">
+            </div>
+            <button type="submit" class="btn btn-primary">Зберегти</button>
+          </form>
+          <p class="form-text mt-3 mb-0">Без цього пароля копію не відкрити — збережіть його в менеджері паролів. Зміна пароля діє для нових копій.</p>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6 mb-4">
+      <div class="card h-100">
+        <div class="card-header">Розклад і відновлення</div>
+        <div class="card-body small">
+          <p>Щоденна копія — через cron користувача <code><?= htmlspecialchars($phpUser) ?></code> (<code>sudo crontab -u <?= htmlspecialchars($phpUser) ?> -e</code>):</p>
+          <pre class="bg-body-tertiary border rounded p-2">15 2 * * * php <?= htmlspecialchars($appRoot) ?>/bin/backup.php &gt;/dev/null</pre>
+          <p>Відновлення виконується на сервері від root (так безпечніше, ніж через веб):</p>
+          <pre class="bg-body-tertiary border rounded p-2">sudo php <?= htmlspecialchars($appRoot) ?>/bin/restore.php <?= htmlspecialchars(lpBackupDir()) ?>/&lt;файл&gt;.zip          # показати вміст
+sudo php <?= htmlspecialchars($appRoot) ?>/bin/restore.php <?= htmlspecialchars(lpBackupDir()) ?>/&lt;файл&gt;.zip --apply  # відновити</pre>
+          <p class="form-text mb-0">Копію, завантажену на інший комп’ютер, спершу скопіюйте на сервер (WinSCP / scp). Пароль копії запитується під час відновлення.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<?php if ($bkHist): ?>
+  <h5>Журнал копіювання</h5>
+  <div class="table-responsive mb-4">
+    <table class="table table-bordered table-sm">
+      <thead><tr><th>Час</th><th>Хто</th><th>Стан</th><th>Результат</th></tr></thead>
+      <tbody>
+<?php foreach ($bkHist as $h): ?>
+        <tr>
+          <td class="text-nowrap"><?= date('d.m.Y H:i', strtotime($h['ts'] . ' UTC')) ?></td>
+          <td><?= htmlspecialchars((string)$h['by_user']) ?></td>
+          <td><span class="badge <?= $h['ok'] ? 'text-bg-success' : 'text-bg-danger' ?>"><?= $h['ok'] ? 'успішно' : 'помилка' ?></span></td>
+          <td class="text-break"><?= htmlspecialchars((string)$h['message']) ?></td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+<?php endif; ?>
+</div>
+
+<!-- TAB: Оновлення -->
+<div class="tab-panel<?= $tabCls('update') ?>" id="tab-update">
+  <p class="text-muted">Встановлена версія: <strong><?= htmlspecialchars(LP_VERSION) ?></strong> · PHP <?= PHP_VERSION ?></p>
+<?php if ($zipWhy !== null): ?>
+  <div class="alert alert-danger"><?= htmlspecialchars($zipWhy) ?></div>
+<?php endif; ?>
+<?php if (!$hasBkPass): ?>
+  <div class="alert alert-warning">Перед оновленням автоматично створюється резервна копія — спершу <a href="admin.php?tab=backups" class="alert-link">задайте пароль шифрування копій</a>.</div>
+<?php endif; ?>
+<?php if (!$codeWritable): ?>
+  <div class="alert alert-warning">Веб-сервер (<code><?= htmlspecialchars($phpUser) ?></code>) не має прав на запис у каталог застосунку — оновлення через веб неможливе. Виконайте на сервері:
+    <pre class="mb-0 mt-2">sudo chown -R <?= htmlspecialchars($phpUser) ?>:<?= htmlspecialchars($phpUser) ?> <?= htmlspecialchars($appRoot) ?></pre>
+  </div>
+<?php endif; ?>
+  <div class="row">
+    <div class="col-lg-7 mb-4">
+      <div class="card h-100">
+        <div class="card-header">Завантажити нову версію</div>
+        <div class="card-body">
+          <ol class="small ps-3">
+            <li class="mb-1">Отримайте архів релізу <code>logportal-X.Y.Z.zip</code> і файл контрольної суми <code>logportal-X.Y.Z.zip.sha256</code>.</li>
+            <li class="mb-1">Завантажте обидва файли нижче. Портал перевірить SHA-256, структуру архіву і версію.</li>
+            <li>Далі автоматично: резервна копія → заміна файлів. Якщо щось піде не так — уже замінені файли повертаються.</li>
+          </ol>
+          <form method="POST" enctype="multipart/form-data" onsubmit="return lpConfirmUpdate(this)"><?= csrfField() ?>
+            <input type="hidden" name="action" value="update_apply">
+            <div class="mb-3">
+              <label for="up_archive" class="form-label">Архів релізу (.zip, до <?= $uploadMb ?> МБ)</label>
+              <input id="up_archive" name="archive" type="file" accept=".zip" required class="form-control">
+            </div>
+            <div class="mb-3">
+              <label for="up_checksum" class="form-label">Файл контрольної суми (.sha256)</label>
+              <input id="up_checksum" name="checksum" type="file" accept=".sha256,.txt" class="form-control">
+            </div>
+            <div class="mb-3">
+              <label for="up_sha" class="form-label">…або вставте SHA-256 вручну</label>
+              <input id="up_sha" name="sha256" maxlength="200" placeholder="64 шістнадцяткові символи" spellcheck="false" class="form-control font-monospace">
+            </div>
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" name="allow_same" value="1" id="up_allow_same">
+              <label class="form-check-label small" for="up_allow_same">перевстановити ту саму (або старішу) версію</label>
+            </div>
+            <button type="submit" class="btn btn-primary" id="up_btn"<?= $hasBkPass && $codeWritable && $zipWhy === null ? '' : ' disabled' ?>>Перевірити й оновити</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-5 mb-4">
+      <div class="card h-100">
+        <div class="card-header">Що варто знати</div>
+        <div class="card-body small">
+          <p>Не змінюються: <code>config.php</code>, <code>data/</code> (база, копії), <code>uploads/</code> (SSH-ключі).</p>
+          <p>Файли, яких немає в новій версії, не видаляються.</p>
+          <p>Створити архів і суму з репозиторію:</p>
+          <pre class="bg-body-tertiary border rounded p-2">git archive --prefix=logportal/ -o logportal-X.Y.Z.zip HEAD
+sha256sum logportal-X.Y.Z.zip &gt; logportal-X.Y.Z.zip.sha256</pre>
+          <p class="mb-0">Відкат — відновлення копії «перед оновленням» (вкладка «Резервні копії»).</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<?php if ($upHist): ?>
+  <h5>Історія оновлень</h5>
+  <div class="table-responsive mb-4">
+    <table class="table table-bordered table-sm">
+      <thead><tr><th>Час</th><th>Версія</th><th>Хто</th><th>Стан</th><th>Результат</th></tr></thead>
+      <tbody>
+<?php foreach ($upHist as $h): ?>
+        <tr>
+          <td class="text-nowrap"><?= date('d.m.Y H:i', strtotime($h['ts'] . ' UTC')) ?></td>
+          <td><?= htmlspecialchars((string)$h['version']) ?></td>
+          <td><?= htmlspecialchars((string)$h['by_user']) ?></td>
+          <td><span class="badge <?= $h['ok'] ? 'text-bg-success' : 'text-bg-danger' ?>"><?= $h['ok'] ? 'успішно' : 'помилка' ?></span></td>
+          <td class="text-break"><?= htmlspecialchars((string)$h['message']) ?></td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+<?php endif; ?>
+</div>
+
+<div id="settings-block"<?= in_array($activeTab, ['backups', 'update'], true) ? ' class="d-none"' : '' ?>>
   <!-- ── Email алерти ── -->
   <div class="section-header" style="margin-top:32px">
     <h2 class="section-title">📧 Email алерти та налаштування</h2>
   </div>
   <div class="card">
-    <form method="POST">
+    <form method="POST"><?= csrfField() ?>
       <input type="hidden" name="action" value="save_settings">
       <div class="card-body" style="padding:16px 20px">
 
@@ -446,7 +744,7 @@ $stats = $db->query("
           </div>
           <div>
             <label class="form-label" style="font-size:.75rem;margin-bottom:3px">Назва організації
-              <span style="font-weight:400;color:var(--gray-mid)">(шапка порталу)</span>
+              <span style="font-weight:400;color:var(--gray-mid)">(футер порталу)</span>
             </label>
             <input type="text" name="org_name" class="form-control" style="font-size:.82rem"
               value="<?= htmlspecialchars($orgName) ?>" placeholder="УІТ НКРЕКП">
@@ -455,7 +753,7 @@ $stats = $db->query("
 
         <!-- Кнопка + статус -->
         <div style="display:flex;align-items:center;gap:12px;padding-top:2px;border-top:1px solid var(--gray-border)">
-          <button type="submit" class="btn-primary" style="padding:7px 20px;font-size:.82rem">💾 Зберегти</button>
+          <button type="submit" class="btn btn-primary">💾 Зберегти</button>
           <?php if ($smtpHost && $alertTo): ?>
           <span style="font-size:.78rem;color:var(--green-ok)">✅ Email налаштовано → <?= htmlspecialchars($alertTo) ?></span>
           <?php else: ?>
@@ -466,6 +764,7 @@ $stats = $db->query("
       </div>
     </form>
   </div>
+</div>
 </div></main>
 
 <!-- ── Modal: Видалення користувача ── -->
@@ -477,12 +776,12 @@ $stats = $db->query("
       <span id="delWarn" style="color:var(--red-err);font-size:.8rem"></span>
     </p>
     <p style="font-size:.78rem;color:var(--gray-light)">Всі його сервери та сесії аналізу також будуть видалені.</p>
-    <form method="POST">
+    <form method="POST"><?= csrfField() ?>
       <input type="hidden" name="action" value="delete_user">
       <input type="hidden" name="uid" id="delUid">
       <div class="mini-modal-footer">
-        <button type="button" class="btn btn-outline btn-sm" onclick="closeModal('delModal')">Скасувати</button>
-        <button type="submit" class="btn btn-sm" style="background:var(--red-err);color:#fff;border:none">✕ Видалити</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="closeModal('delModal')">Скасувати</button>
+        <button type="submit" class="btn btn-sm btn-danger">Видалити</button>
       </div>
     </form>
   </div>
@@ -495,7 +794,7 @@ $stats = $db->query("
     <p style="font-size:.86rem;color:var(--gray-mid);margin:0 0 14px">
       Користувач: <strong id="roleName"></strong>
     </p>
-    <form method="POST">
+    <form method="POST"><?= csrfField() ?>
       <input type="hidden" name="action" value="change_role">
       <input type="hidden" name="uid" id="roleUid">
       <div style="margin-bottom:16px">
@@ -506,7 +805,7 @@ $stats = $db->query("
         </select>
       </div>
       <div class="mini-modal-footer">
-        <button type="button" class="btn btn-outline btn-sm" onclick="closeModal('roleModal')">Скасувати</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="closeModal('roleModal')">Скасувати</button>
         <button type="submit" class="btn btn-primary btn-sm">✓ Зберегти</button>
       </div>
     </form>
@@ -520,7 +819,7 @@ $stats = $db->query("
     <p style="font-size:.86rem;color:var(--gray-mid);margin:0 0 14px">
       Користувач: <strong id="passName"></strong>
     </p>
-    <form method="POST">
+    <form method="POST"><?= csrfField() ?>
       <input type="hidden" name="action" value="reset_password">
       <input type="hidden" name="uid" id="passUid">
       <div style="margin-bottom:16px">
@@ -528,7 +827,7 @@ $stats = $db->query("
         <input type="password" name="new_password" id="newPassInput" class="form-control" minlength="6" required placeholder="мінімум 6 символів">
       </div>
       <div class="mini-modal-footer">
-        <button type="button" class="btn btn-outline btn-sm" onclick="closeModal('passModal')">Скасувати</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="closeModal('passModal')">Скасувати</button>
         <button type="submit" class="btn btn-primary btn-sm">🔑 Скинути</button>
       </div>
     </form>
@@ -543,12 +842,12 @@ $stats = $db->query("
       Видалити сервер <strong id="delSrvName"></strong>?<br>
     </p>
     <p style="font-size:.78rem;color:var(--gray-light)">Всі сесії аналізу цього сервера також будуть видалені.</p>
-    <form method="POST">
+    <form method="POST"><?= csrfField() ?>
       <input type="hidden" name="action" value="delete_server">
       <input type="hidden" name="sid" id="delSrvId">
       <div class="mini-modal-footer">
-        <button type="button" class="btn btn-outline btn-sm" onclick="closeModal('delSrvModal')">Скасувати</button>
-        <button type="submit" class="btn btn-sm" style="background:var(--red-err);color:#fff;border:none">✕ Видалити</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="closeModal('delSrvModal')">Скасувати</button>
+        <button type="submit" class="btn btn-sm btn-danger">Видалити</button>
       </div>
     </form>
   </div>
@@ -560,11 +859,12 @@ $stats = $db->query("
 <script>
 // ── Вкладки ──
 function switchTab(name) {
-  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.admin-tab').forEach(t => t.classList.remove('active'));
-  document.getElementById('tab-' + name).classList.add('active');
-  event.target.classList.add('active');
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+  document.querySelectorAll('.admin-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.getElementById('settings-block').classList.toggle('d-none', name === 'backups' || name === 'update');
+  try { history.replaceState(null, '', 'admin.php?tab=' + name); } catch (e) {}
 }
+const CSRF = <?= json_encode(csrfToken()) ?>;
 
 // ── Модалки ──
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
@@ -600,6 +900,17 @@ function openDelSrvModal(sid, name) {
   openModal('delSrvModal');
 }
 
+function lpConfirmUpdate(form) {
+  var f = form.archive.files[0];
+  if (!f) return false;
+  if (!form.checksum.files.length && !/[0-9a-fA-F]{64}/.test(form.sha256.value)) {
+    alert('Вкажіть SHA-256: файл .sha256 або 64 шістнадцяткові символи'); return false;
+  }
+  if (!confirm('Встановити оновлення з «' + f.name + '»?\nПеред заміною файлів буде створено резервну копію.')) return false;
+  var b = document.getElementById('up_btn'); b.disabled = true; b.textContent = 'Оновлення виконується…';
+  return true;
+}
+
 async function detectGw(sid) {
   const btn = document.getElementById('gw-btn-' + sid);
   const val = document.getElementById('gw-val-' + sid);
@@ -611,6 +922,7 @@ async function detectGw(sid) {
   try {
     const fd = new FormData();
     fd.append('action', 'detect_gateway');
+    fd.append('csrf', CSRF);
     fd.append('sid', sid);
     const r = await fetch('admin.php', { method:'POST', body:fd });
     const d = await r.json();

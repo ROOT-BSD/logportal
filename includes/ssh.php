@@ -16,7 +16,57 @@ function sshConnect(array $srv): array {
         : _shell ($host, $port, $user, $type, $pass, $keyPath, $keyPass);
 }
 
+/**
+ * Виконати команду на Linux-сервері й повернути її stdout.
+ *
+ * Скрипти входу на сервері (.bashrc, /etc/bash.bashrc, /etc/profile.d/*) інколи друкують
+ * банер навіть для неінтерактивних SSH-команд — напр. `clear; neofetch` (логотип Debian
+ * «_,met$$$$$gg.» з послідовністю очищення екрана ESC[H ESC[2J). Цей вивід опинявся перед
+ * результатом команди: у списку лог-файлів з'являлись «файли» з рядків логотипу, а
+ * в аналіз потрапляло сміття. Тому перед командою друкується унікальний маркер,
+ * і все, що вивелось до нього, відкидається.
+ */
 function sshExec(array $c, string $cmd): string {
+    $mark = 'LP_OUT_' . bin2hex(random_bytes(6));
+    $out  = _sshExecRaw($c, "printf '%s\\n' '$mark'; " . $cmd);
+    return sshStripBanner($out, $mark);
+}
+
+/** Відкинути все до маркера (включно з рядком маркера). Без маркера — вивід без змін. */
+function sshStripBanner(string $out, string $mark): string {
+    $p = strpos($out, $mark . "\n");
+    if ($p !== false) return substr($out, $p + strlen($mark) + 1);
+    $p = strpos($out, $mark);
+    return $p !== false ? ltrim(substr($out, $p + strlen($mark)), "\r\n") : $out;
+}
+
+/** Виконати команду, stdout пишеться у відкритий потік $dst (без накопичення в пам'яті). */
+function _sshExecToStream(array $c, string $cmd, $dst): bool {
+    if (!empty($c['conn'])) {
+        $s = @ssh2_exec($c['conn'], $cmd);
+        if (!$s) return false;
+        $se = @ssh2_fetch_stream($s, SSH2_STREAM_STDERR);
+        stream_set_blocking($s,  true);
+        stream_set_blocking($se, true);
+        stream_set_timeout($s,  300);
+        stream_set_timeout($se, 300);
+        stream_copy_to_stream($s, $dst);
+        @stream_get_contents($se);
+        fclose($se);
+        fclose($s);
+        return true;
+    }
+    if (!empty($c['shell'])) {
+        [$full, $apf] = _shellCmdLine($c, $cmd, '2>/dev/null');   // stderr не змішується з двійковим потоком
+        $p = popen($full, 'r');
+        if ($p) { stream_copy_to_stream($p, $dst); pclose($p); }
+        if ($apf) @unlink($apf);
+        return (bool)$p;
+    }
+    return false;
+}
+
+function _sshExecRaw(array $c, string $cmd): string {
     if (!empty($c['conn'])) {
         $s = @ssh2_exec($c['conn'], $cmd);
         if (!$s) return '';
@@ -37,75 +87,168 @@ function sshExec(array $c, string $cmd): string {
     return !empty($c['shell']) ? _shellCmd($c, $cmd) : '';
 }
 
-function getLogFiles(array $c): array {
-    $dirs  = ['/var/log/nginx','/var/log/apache2','/var/log/httpd','/usr/local/nginx/logs',
-              '/var/log/named','/var/log/bind','/var/log',
-              '/var/log/mikrotik','/disk1/log','/flash/log'];
-    $files = [];
-    $seen  = [];
+/* ══════════════════════════════════════════════════════════
+   Пошук і читання файлів — кожна операція одним SSH-викликом
+   (раніше: окремий виклик stat / wc -c / which на кожен файл)
+   ══════════════════════════════════════════════════════════ */
 
-    // Стандартні директорії — maxdepth 2
-    foreach ($dirs as $d) {
-        $out = sshExec($c, "find " . escapeshellarg($d) . " -maxdepth 2 \\( "
-            . "-name 'mail*'       -o -name 'mail*.gz'      "
-            . "-o -name '*access*' -o -name '*access*.gz'   "
-            . "-o -name 'security*' -o -name 'security*.gz' "
-            . "-o -name '*mikrotik*' -o -name 'router*.log' "
-            . "-o -name 'syslog*'  -o -name 'syslog*.gz'   "
-            . "-o -name 'named*'   -o -name 'named*.gz'     "
-            . "-o -name 'query*'   -o -name 'query*.gz'     "
-            . "-o -name 'bind*'    -o -name 'bind*.gz'      "
-            . "\\) -type f 2>/dev/null | sort -V | head -150");
-        foreach (array_filter(explode("\n", trim($out))) as $f) {
-            $f = trim($f);
-            if (!$f || isset($seen[$f]) || str_contains($f, 'Permission denied')) continue;
-            $seen[$f] = true;
-            $sz = (int)trim(sshExec($c, "stat -c '%s' " . escapeshellarg($f) . " 2>/dev/null"));
-            $files[] = ['path' => $f, 'name' => basename($f), 'size' => $sz];
+/**
+ * Знайти файли за кількома запитами одним SSH-викликом.
+ *
+ * Кожен запит: ['dirs' => [...], 'depth' => 2, 'names' => ['mail*', ...] | [] (усі),
+ *               'sort' => 'path' | 'path-desc' | 'mtime-desc', 'limit' => 150, 'tag' => 'std'].
+ * Повертає [['path','name','dir','size','mtime','tag'], ...] без дублікатів, у порядку запитів.
+ */
+function sshFindFiles(array $c, array $queries): array {
+    $sorts = ['path' => 'sort -k3V', 'path-desc' => 'sort -k3rV', 'mtime-desc' => 'sort -k2,2nr'];
+    $script = '';
+    foreach (array_values($queries) as $i => $q) {
+        $dirs  = implode(' ', array_map('escapeshellarg', $q['dirs']));
+        $names = '';
+        if (!empty($q['names'])) {
+            $names = '\\( ' . implode(' -o ', array_map(fn($n) => '-name ' . escapeshellarg($n), $q['names'])) . ' \\) ';
         }
+        $sort  = $sorts[$q['sort'] ?? 'path'] ?? $sorts['path'];
+        $limit = max(1, (int)($q['limit'] ?? 1000));
+        $depth = max(1, (int)($q['depth'] ?? 2));
+        // stat через -exec {} + — розмір і час для всіх файлів за один прохід (GNU і BusyBox)
+        $script .= "echo '@@Q$i'; find $dirs -maxdepth $depth {$names}-type f -exec stat -c '%s %Y %n' {} + 2>/dev/null | $sort | head -n $limit; ";
     }
+    $out = sshExec($c, $script);
 
-    // /opt/log/postfix/РРРР/ММ/ДД/файл — структура: рік/місяць/день = 3 рівні + файл = maxdepth 4
-    // sort -rV — від найновішого року (2026) до найстарішого, щоб свіжі файли не обрізались лімітом
-    $out = sshExec($c, "find /opt/log/postfix -maxdepth 5 -type f 2>/dev/null | sort -rV | head -2000");
-    foreach (array_filter(explode("\n", trim($out))) as $f) {
-        $f = trim($f);
-        if (!$f || isset($seen[$f]) || str_contains($f, 'Permission denied')) continue;
-        $seen[$f] = true;
-        $sz = (int)trim(sshExec($c, "stat -c '%s' " . escapeshellarg($f) . " 2>/dev/null"));
-        $files[] = ['path' => $f, 'name' => basename($f), 'size' => $sz, 'dir' => dirname($f)];
+    $files = []; $seen = []; $tag = '';
+    $tags  = array_values(array_map(fn($q) => $q['tag'] ?? '', $queries));
+    foreach (explode("\n", $out) as $line) {
+        if (preg_match('/^@@Q(\d+)$/', $line, $m)) { $tag = $tags[(int)$m[1]] ?? ''; continue; }
+        if (!preg_match('~^(\d+) (\d+) (/.*)$~', $line, $m)) continue;
+        $path = $m[3];
+        if (isset($seen[$path])) continue;
+        $seen[$path] = true;
+        $files[] = ['path' => $path, 'name' => basename($path), 'dir' => dirname($path),
+                    'size' => (int)$m[1], 'mtime' => (int)$m[2], 'tag' => $tag];
     }
-
     return $files;
 }
 
+/**
+ * Прочитати файли журналів одним SSH-викликом і повернути один текст (файли через порожній рядок).
+ *
+ * .gz розпаковуються на сервері; весь потік стискається `gzip -1` (якщо є) і розпаковується тут —
+ * текстові логи передаються мережею в 5–10 разів менше. Файл більший за $tailOver байтів
+ * читається лише останніми $tailLines рядками.
+ *
+ * Пам'ять: потік із сервера йде у тимчасовий файл, розпаковується шматками в інший файл
+ * і завантажується в пам'ять один раз — пік ≈ розмір тексту. Роздільники файлів затираються
+ * переводами рядка на місці (без копій); порожні рядки всі парсери пропускають.
+ *
+ * @return array{text:string, sizes:array<string,int>} sizes — байтів по файлу (0 — порожній/недоступний)
+ */
+function sshReadConcat(array $c, array $paths, int $tailOver = 0, int $tailLines = 2000000): array {
+    $paths = array_values(array_unique(array_filter(array_map('trim', $paths), fn($p) => $p !== '')));
+    $sep   = 'LPF' . bin2hex(random_bytes(5));
+    $sizes = array_fill_keys($paths, 0);
+    if (!$paths) return ['text' => '', 'sizes' => $sizes];
+
+    // Команду ділимо на пакети: SSH-сервер / ext-ssh2 мовчки відкидають команди довші ~32 КБ
+    $batches = []; $cur = []; $len = 0;
+    foreach ($paths as $i => $p) {
+        if ($cur && $len > 12000) { $batches[] = $cur; $cur = []; $len = 0; }
+        $cur[$i] = $p;
+        $len    += strlen($p) + 160;
+    }
+    if ($cur) $batches[] = $cur;
+
+    // Потік із сервера → тимчасовий файл (стиснутий) → розпакування шматками → файл тексту.
+    // У пам'ять текст завантажується один раз, цілим блоком: пік ≈ розмір журналу.
+    $tmpZ = tempnam(sys_get_temp_dir(), 'lpz');
+    $tmpT = tempnam(sys_get_temp_dir(), 'lpt');
+    $ft   = fopen($tmpT, 'w+b');
+    try {
+        foreach ($batches as $batch) {
+            $cmds = '';
+            foreach ($batch as $i => $p) {
+                $f = escapeshellarg($p);
+                $cmds .= "printf '\\n%s\\n' '$sep:$i'; ";
+                if (str_ends_with(strtolower($p), '.gz')) {
+                    $cmds .= "gzip -dc $f 2>/dev/null; ";
+                } elseif ($tailOver > 0) {
+                    $cmds .= "if [ \"\$(wc -c < $f 2>/dev/null || echo 0)\" -gt $tailOver ]; then tail -n $tailLines $f; else cat $f; fi 2>/dev/null; ";
+                } else {
+                    $cmds .= "cat $f 2>/dev/null; ";
+                }
+            }
+            $mark = 'LP_OUT_' . bin2hex(random_bytes(6));   // банер скриптів входу — до маркера (див. sshExec)
+            $fz = fopen($tmpZ, 'w+b');
+            _sshExecToStream($c, "printf '%s\\n' '$mark'; if command -v gzip >/dev/null 2>&1; then { $cmds} | gzip -1 -c; else { $cmds}; fi", $fz);
+
+            rewind($fz);
+            $head = (string)fread($fz, 65536);
+            $mp   = strpos($head, $mark . "\n");
+            $off  = $mp === false ? 0 : $mp + strlen($mark) + 1;
+            fseek($fz, $off);
+            $gz = fread($fz, 2) === "\x1f\x8b";
+            fseek($fz, $off);
+            if ($gz) {
+                $z = inflate_init(ZLIB_ENCODING_GZIP);
+                while (($chunk = fread($fz, 1048576)) !== false && $chunk !== '') {
+                    $o = @inflate_add($z, $chunk, ZLIB_SYNC_FLUSH);
+                    if ($o === false) break;
+                    fwrite($ft, $o);
+                }
+                $o = @inflate_add($z, '', ZLIB_FINISH);
+                if ($o !== false) fwrite($ft, $o);
+            } else {
+                stream_copy_to_stream($fz, $ft);
+            }
+            fclose($fz);
+        }
+        fclose($ft);
+        $text = (string)file_get_contents($tmpT);
+    } finally {
+        @unlink($tmpZ);
+        @unlink($tmpT);
+    }
+
+    // Розміри файлів за позиціями роздільників; роздільники → порожні рядки, на місці (без копій)
+    preg_match_all('/\n' . $sep . ':(\d+)\n/', $text, $mm, PREG_OFFSET_CAPTURE);
+    $n = count($mm[0]);
+    for ($k = 0; $k < $n; $k++) {
+        $pos  = $mm[0][$k][1];
+        $mlen = strlen($mm[0][$k][0]);
+        $end  = $k + 1 < $n ? $mm[0][$k + 1][1] : strlen($text);
+        $i    = (int)$mm[1][$k][0];
+        if (isset($paths[$i])) $sizes[$paths[$i]] = $end - $pos - $mlen;
+        for ($j = 0; $j < $mlen; $j++) $text[$pos + $j] = "\n";
+    }
+    return ['text' => $text, 'sizes' => $sizes];
+}
+
+/** Шаблони імен файлів журналів, які показуються для вибору (Linux). */
+const LP_LOG_NAMES = ['mail*', 'maillog*', '*access*', '*error*', 'nginx*', 'security*', '*mikrotik*', 'router*.log',
+                      'syslog*', 'named*', 'query*', 'bind*'];
+
+/** Журнали сервера для сторінки «Файли» — один SSH-виклик. */
+function getLogFiles(array $c): array {
+    $dirs = ['/var/log/nginx', '/var/log/apache2', '/var/log/httpd', '/usr/local/nginx/logs',
+             '/var/log/named', '/var/log/bind', '/var/log', '/var/log/mikrotik', '/disk1/log', '/flash/log'];
+    $q = [];
+    foreach ($dirs as $d) $q[] = ['dirs' => [$d], 'depth' => 2, 'names' => LP_LOG_NAMES, 'sort' => 'path', 'limit' => 150, 'tag' => 'std'];
+    // /opt/log/postfix/РРРР/ММ/ДД/файл — від найновішого року, щоб свіжі файли не обрізались лімітом
+    $q[] = ['dirs' => ['/opt/log/postfix'], 'depth' => 5, 'names' => [], 'sort' => 'path-desc', 'limit' => 2000, 'tag' => 'postfix'];
+    return _lpFileRows(sshFindFiles($c, $q));
+}
+
+/** Поштові журнали для «Пошук пошти» — один SSH-виклик. */
 function getMailLogFiles(array $c): array {
-    $files = [];
-    $seen  = [];
+    return _lpFileRows(sshFindFiles($c, [
+        ['dirs' => ['/var/log'], 'depth' => 2, 'names' => ['mail*', 'maillog*'], 'sort' => 'path', 'limit' => 100],
+        ['dirs' => ['/opt/log/postfix'], 'depth' => 5, 'names' => [], 'sort' => 'path-desc', 'limit' => 2000],
+    ]));
+}
 
-    // /var/log — стандартні mail логи
-    $out = sshExec($c, "find /var/log -maxdepth 2 \\( "
-        . "-name 'mail*' -o -name 'mail*.gz' -o -name 'maillog*' "
-        . "\\) -type f 2>/dev/null | sort -V | head -100");
-    foreach (array_filter(explode("\n", trim($out))) as $f) {
-        $f = trim($f);
-        if (!$f || isset($seen[$f])) continue;
-        $seen[$f] = true;
-        $sz = (int)trim(sshExec($c, "stat -c '%s' " . escapeshellarg($f) . " 2>/dev/null"));
-        $files[] = ['path' => $f, 'name' => basename($f), 'size' => $sz, 'dir' => dirname($f)];
-    }
-
-    // /opt/log/postfix/РРРР/ММ/ДД/файл — maxdepth 5, від найновішого
-    $out = sshExec($c, "find /opt/log/postfix -maxdepth 5 -type f 2>/dev/null | sort -rV | head -2000");
-    foreach (array_filter(explode("\n", trim($out))) as $f) {
-        $f = trim($f);
-        if (!$f || isset($seen[$f]) || str_contains($f, 'Permission denied')) continue;
-        $seen[$f] = true;
-        $sz = (int)trim(sshExec($c, "stat -c '%s' " . escapeshellarg($f) . " 2>/dev/null"));
-        $files[] = ['path' => $f, 'name' => basename($f), 'size' => $sz, 'dir' => dirname($f)];
-    }
-
-    return $files;
+/** Формат рядків списку, який очікують сторінки (без службових полів). */
+function _lpFileRows(array $found): array {
+    return array_map(fn($f) => ['path' => $f['path'], 'name' => $f['name'], 'size' => $f['size'], 'dir' => $f['dir'], 'mikrotik' => false], $found);
 }
 
 
@@ -329,11 +472,16 @@ function _shell(string $host, int $port, string $user, string $type,
     return _fail(_sshErr($out));
 }
 
-function _shellCmd(array $c, string $cmd): string {
+/**
+ * Командний рядок ssh/sshpass для shell-режиму.
+ * @return array{0:string,1:?string} [рядок, тимчасовий askpass-файл — видалити після виконання]
+ */
+function _shellCmdLine(array $c, string $cmd, string $stderr = '2>&1'): array {
     $base = "-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o LogLevel=ERROR -p {$c['port']}";
+    $apf  = null;
     if ($c['type'] === 'password') {
         $full = "{$c['sshpass']} -p " . escapeshellarg($c['pass']) . " ssh $base "
-              . escapeshellarg("{$c['user']}@{$c['host']}") . ' ' . escapeshellarg($cmd) . ' 2>&1';
+              . escapeshellarg("{$c['user']}@{$c['host']}") . ' ' . escapeshellarg($cmd) . " $stderr";
     } else {
         $pre = '';
         if (!empty($c['keyPass'])) {
@@ -343,10 +491,16 @@ function _shellCmd(array $c, string $cmd): string {
             $base .= " -o PasswordAuthentication=no -o PreferredAuthentications=publickey";
         }
         $full = "{$pre}ssh $base -i " . escapeshellarg($c['key']) . ' '
-              . escapeshellarg("{$c['user']}@{$c['host']}") . ' ' . escapeshellarg($cmd) . ' 2>&1';
-        if (!empty($apf)) @unlink($apf);
+              . escapeshellarg("{$c['user']}@{$c['host']}") . ' ' . escapeshellarg($cmd) . " $stderr";
     }
-    return (string)shell_exec($full);
+    return [$full, $apf ?: null];
+}
+
+function _shellCmd(array $c, string $cmd): string {
+    [$full, $apf] = _shellCmdLine($c, $cmd);
+    $out = (string)shell_exec($full);
+    if ($apf) @unlink($apf);   // раніше файл видалявся до запуску ssh — ключі з фразою-паролем не працювали
+    return $out;
 }
 
 function _pubKey(string $priv, string $pass): ?string {
@@ -397,7 +551,7 @@ function detectGateway(array $conn): string {
     if (preg_match('/^(\d{1,3}\.){3}\d{1,3}$/', $gw)) return $gw;
 
     // Спроба 2: ip route get 8.8.8.8
-    $out = sshExec($conn, "ip route get 8.8.8.8 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i==\"via\") {print $(i+1); exit}}'");
+    $out = sshExec($conn, 'ip route get 8.8.8.8 2>/dev/null | awk \'{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}\'');
     $gw  = trim($out);
     if (preg_match('/^(\d{1,3}\.){3}\d{1,3}$/', $gw)) return $gw;
 

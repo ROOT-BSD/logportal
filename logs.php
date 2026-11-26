@@ -80,15 +80,16 @@ function logIcon(string $n): string {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Вибір логів — <?= htmlspecialchars($server['name']) ?> — LogPortal</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/bootstrap.min.css">
+<link rel="stylesheet" href="css/app.css">
 <script>
-(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-theme',t);})();
+(function(){var t=localStorage.getItem('lp_theme');if(t)document.documentElement.setAttribute('data-bs-theme',t);})();
 </script>
 </head>
-<body>
+<body class="bg-body-tertiary">
 <div class="page-wrap">
 
-<?php renderGovStrip(); renderHeader($user); renderNav($user, 'logs', $sid); ?>
+<?php renderNav($user, 'logs', $sid); ?>
 <div class="breadcrumbs"><div class="container">
   <a href="servers.php">Сервери</a><span class="bc-sep">›</span>
   <span class="bc-current"><?= htmlspecialchars($server['name']) ?></span>
@@ -101,11 +102,11 @@ function logIcon(string $n): string {
     <h1>📂 Лог-файли сервера</h1>
     <div class="subtitle"><?= ($server['device_type'] ?? 'linux') === 'mikrotik' ? '🔶 MikroTik' : '🐧 Linux' ?> · <?= htmlspecialchars($server['name']) ?></div>
   </div>
-  <a href="servers.php" class="btn btn-outline btn-sm">← Назад</a>
+  <a href="servers.php" class="btn btn-outline-primary btn-sm">← Назад</a>
 </div>
 
 <?php if ($connErr): ?>
-  <div class="alert alert-error">
+  <div class="alert alert-danger">
     <span class="alert-icon">✕</span>
     <div><strong>Помилка підключення</strong><br><?= htmlspecialchars($connErr) ?></div>
   </div>
@@ -122,12 +123,12 @@ function logIcon(string $n): string {
       <div class="card-header">
         <div class="card-header-title">
           📋 Знайдені лог-файли
-          <span class="badge badge-info"><?= count($files) ?></span>
+          <span class="badge badge-info" id="fileCount"><?= count($files) ?></span>
         </div>
         <div style="display:flex;gap:8px">
-          <button type="button" onclick="selectAll()" class="btn btn-outline btn-sm">☑ Всі</button>
-          <button type="button" onclick="selectNone()" class="btn btn-outline btn-sm">☐ Зняти</button>
-          <a href="logs.php?sid=<?= $sid ?>" class="btn btn-outline btn-sm">🔄</a>
+          <button type="button" onclick="selectAll()" class="btn btn-outline-primary btn-sm">☑ Всі</button>
+          <button type="button" onclick="selectNone()" class="btn btn-outline-primary btn-sm">☐ Зняти</button>
+          <a href="logs.php?sid=<?= $sid ?>" class="btn btn-outline-primary btn-sm">🔄</a>
         </div>
       </div>
 
@@ -183,7 +184,7 @@ function logIcon(string $n): string {
           <!-- Sticky панель аналізу -->
           <div class="analyze-bar" <?= $fromModal ? 'style="display:none"' : '' ?>>
             <div class="sel-count">Вибрано: <strong id="selCount">0</strong> файлів</div>
-            <button type="button" class="btn btn-outline btn-sm" id="mailBtn" disabled onclick="submitTo('mail_search.php')">
+            <button type="button" class="btn btn-outline-primary btn-sm" id="mailBtn" disabled onclick="submitTo('mail_search.php')">
               ✉ Пошта
             </button>
             <button type="submit" class="btn btn-primary btn-sm" id="analyzeBtn" disabled>
@@ -213,10 +214,10 @@ function logIcon(string $n): string {
             <input type="date" name="date_to" id="dateTo" class="form-control" style="width:100%;font-size:.82rem">
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-outline btn-sm" onclick="setRange(0)">Сьогодні</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="setRange(7)">7 днів</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="setRange(30)">30 днів</button>
-            <button type="button" class="btn btn-outline btn-sm" onclick="setRange(-1)">Весь час</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" onclick="setRange(0)">Сьогодні</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" onclick="setRange(7)">7 днів</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" onclick="setRange(30)">30 днів</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" onclick="setRange(-1)">Весь час</button>
           </div>
         </div>
         <div style="margin-top:10px;padding:8px;background:var(--blue-ultra);border-radius:var(--radius);font-size:.75rem;color:var(--gray-mid)">
@@ -244,7 +245,7 @@ function logIcon(string $n): string {
           <?php endforeach; ?>
         </table>
         <div style="margin-top:10px">
-          <a href="server_add.php?edit=<?= $sid ?>" class="btn btn-outline btn-sm" style="width:100%;text-align:center">✏ Редагувати</a>
+          <a href="server_add.php?edit=<?= $sid ?>" class="btn btn-outline-primary btn-sm" style="width:100%;text-align:center">✏ Редагувати</a>
         </div>
       </div>
     </div>
@@ -333,6 +334,8 @@ function logIcon(string $n): string {
 
   // Очищаємо порожній стан якщо є
   logList.innerHTML = '';
+  const fc = document.getElementById('fileCount');
+  if (fc) fc.textContent = files.length;
 
   // Іконки
   function logIcon(name) {

@@ -10,59 +10,18 @@ requireAuth();
 sendSecurityHeaders();
 // Валідація action — тільки дозволені значення
 $action = $_GET['action'] ?? '';
-$allowedActions = ['list_logs','analyze_threats','list_threat_files','check_status','detect_gateway','save_gateway','peek_file'];
+$allowedActions = ['list_logs','analyze_threats','list_threat_files','check_status'];
 if ($action !== '' && !in_array($action, $allowedActions, true)) {
     http_response_code(400);
     echo json_encode(['error' => 'Unknown action']);
     exit;
-}header('Content-Type: application/json; charset=utf-8');
-header('X-Content-Type-Options: nosniff');
-
-if (!isAuth()) {
-    http_response_code(401);
-    echo json_encode(['error' => 'Unauthorized']);
-    exit;
 }
+header('Content-Type: application/json; charset=utf-8');
 
 $user   = currentUser();
 $db     = getDB();
 
 switch ($action) {
-
-    // ── Діагностика: перші рядки файлу ─────────────────────────────────────
-    case 'peek_file':
-        header('Content-Type: application/json');
-        $sid  = (int)($_GET['sid'] ?? 0);
-        $file = $_GET['file'] ?? '';
-        if (!$sid || !$file) { echo json_encode(['error' => 'No sid/file']); exit; }
-
-        $st = $db->prepare("SELECT * FROM servers WHERE id=? AND user_id=?");
-        $st->execute([$sid, $user['id']]);
-        $srv = $st->fetch();
-        if (!$srv) { echo json_encode(['error' => 'Not found']); exit; }
-
-        $conn = sshConnect($srv);
-        if (!$conn['success']) { echo json_encode(['error' => $conn['error']]); exit; }
-
-        // Перші 20 рядків файлу для діагностики
-        $lines = sshExec($conn, "head -20 " . escapeshellarg($file) . " 2>/dev/null");
-        if (empty(trim($lines))) {
-            // Спробуємо з sudo
-            $lines = sshExec($conn, "sudo head -20 " . escapeshellarg($file) . " 2>/dev/null");
-        }
-        $sz  = (int)trim(sshExec($conn, "wc -c " . escapeshellarg($file) . " 2>/dev/null | awk '{print $1}'"));
-        $lc  = (int)trim(sshExec($conn, "wc -l " . escapeshellarg($file) . " 2>/dev/null | awk '{print $1}'"));
-        $perm = trim(sshExec($conn, "ls -la " . escapeshellarg($file) . " 2>/dev/null | awk '{print $1, $3, $4}'"));
-
-        echo json_encode([
-            'ok'    => true,
-            'file'  => $file,
-            'size'  => $sz,
-            'lines' => $lc,
-            'perms' => $perm,
-            'head'  => $lines ?: '(порожньо або немає доступу)',
-        ]);
-        exit;
 
     case 'check_status':
         $sid = (int)($_GET['sid'] ?? 0);
@@ -138,50 +97,9 @@ switch ($action) {
                 if ($df['size'] > 0) $files[] = $df;
             }
         } else {
-            // Linux: проходимо директорії з прогресом
-            $standardDirs = [
-                '/var/log/nginx'   => 'nginx логи…',
-                '/var/log/apache2' => 'apache логи…',
-                '/var/log'         => 'системні логи…',
-            ];
-            $seen = [];
-            $pct  = 40;
-            $inc  = 50 / (count($standardDirs) + 1);
-
-            foreach ($standardDirs as $dir => $label) {
-                sse('progress', ['step' => 3, 'pct' => (int)$pct, 'msg' => 'Сканування ' . $label]);
-                $pct += $inc;
-
-                $out = sshExec($conn,
-                    "find " . escapeshellarg($dir) . " -maxdepth 2 \\( "
-                    . "-name 'mail*'       -o -name 'mail*.gz'      "
-                    . "-o -name '*access*' -o -name '*access*.gz'   "
-                    . "-o -name 'security*'-o -name 'security*.gz'  "
-                    . "-o -name 'syslog*'  -o -name 'syslog*.gz'    "
-                    . "-o -name '*error*'  -o -name '*error*.gz'    "
-                    . "-o -name 'nginx*'                            "
-                    . "\\) -type f 2>/dev/null | sort -V | head -150");
-
-                foreach (array_filter(explode("\n", trim($out))) as $f) {
-                    $f = trim($f);
-                    if (!$f || isset($seen[$f]) || str_contains($f, 'Permission denied')) continue;
-                    $seen[$f] = true;
-                    $sz = (int)trim(sshExec($conn, "stat -c '%s' " . escapeshellarg($f) . " 2>/dev/null"));
-                    $files[] = ['path' => $f, 'name' => basename($f), 'size' => $sz, 'mikrotik' => false];
-                }
-            }
-
-            // /opt/log/postfix — без фільтру по імені, maxdepth 5
-            // sort -rV — від найновішого (2026) до найстарішого
-            sse('progress', ['step' => 3, 'pct' => (int)$pct, 'msg' => 'Сканування postfix логів…']);
-            $out = sshExec($conn, "find /opt/log/postfix -maxdepth 5 -type f 2>/dev/null | sort -rV | head -2000");
-            foreach (array_filter(explode("\n", trim($out))) as $f) {
-                $f = trim($f);
-                if (!$f || isset($seen[$f]) || str_contains($f, 'Permission denied')) continue;
-                $seen[$f] = true;
-                $sz = (int)trim(sshExec($conn, "stat -c '%s' " . escapeshellarg($f) . " 2>/dev/null"));
-                $files[] = ['path' => $f, 'name' => basename($f), 'size' => $sz, 'mikrotik' => false];
-            }
+            // Linux: усі директорії одним SSH-викликом (розміри — тим самим викликом)
+            sse('progress', ['step' => 3, 'pct' => 60, 'msg' => 'Сканування директорій журналів…']);
+            $files = getLogFiles($conn);
         }
 
         // Фінал
@@ -191,6 +109,8 @@ switch ($action) {
 
     // ── AJAX: аналіз загроз по вибраних файлах ─────────────────────────────
     case 'analyze_threats':
+        @set_time_limit(300);
+        @ini_set('memory_limit', '1024M');  // як в analyze.php — журнали обробляються в пам'яті
         $sid = (int)($_POST['sid'] ?? 0);
         if (!$sid) { echo json_encode(['error' => 'No sid']); exit; }
         $st = $db->prepare("SELECT * FROM servers WHERE id=? AND (user_id=? OR ?='admin')");
@@ -210,34 +130,16 @@ switch ($action) {
         // ── HTTP аналіз ──
         $nginxStats = null;
         if (!empty($httpPaths)) {
-            $rawHttp = '';
-            foreach ($httpPaths as $path) {
-                $path = trim($path);
-                if (!$path) continue;
-                if (str_ends_with($path, '.gz')) {
-                    $rawHttp .= sshExec($conn, "zcat ".escapeshellarg($path)." 2>/dev/null");
-                } else {
-                    $rawHttp .= sshExec($conn, "cat ".escapeshellarg($path)." 2>/dev/null");
-                }
-            }
-            if ($rawHttp) $nginxStats = parseNginxLog($rawHttp);
+            $rawHttp = sshReadConcat($conn, array_filter((array)$httpPaths, 'is_string'))['text'];
+            if (trim($rawHttp) !== '') $nginxStats = parseNginxLog($rawHttp);
         }
 
         // ── Mail аналіз ──
         $smtpStats = ['auth_fail_ips'=>[],'total_auth_fail'=>0,'outbound_spike'=>false,
                       'top_ips'=>[],'traffic_by_ip'=>[]];
         if (!empty($mailPaths)) {
-            $rawMail = '';
-            foreach ($mailPaths as $path) {
-                $path = trim($path);
-                if (!$path) continue;
-                if (str_ends_with($path, '.gz')) {
-                    $rawMail .= sshExec($conn, "zcat ".escapeshellarg($path)." 2>/dev/null");
-                } else {
-                    $rawMail .= sshExec($conn, "cat ".escapeshellarg($path)." 2>/dev/null");
-                }
-            }
-            if ($rawMail) {
+            $rawMail = sshReadConcat($conn, array_filter((array)$mailPaths, 'is_string'))['text'];
+            if (trim($rawMail) !== '') {
                 $authFailIps = []; $hourCounts = []; $msgCount = []; $byteCount = [];
                 foreach (explode("\n", $rawMail) as $line) {
                     if (str_contains($line,'authentication failed')||str_contains($line,'SASL LOGIN authentication failed')) {
@@ -303,55 +205,20 @@ switch ($action) {
         $conn = sshConnect($srv);
         if (!$conn['success']) { echo json_encode(['error' => 'SSH failed: '.($conn['error']??'')]); exit; }
 
-        // HTTP лог файли: nginx/apache
-        $httpFiles = [];
-        $httpDirs  = ['/var/log/nginx','/var/log/apache2','/var/log/httpd','/usr/local/nginx/logs'];
-        $seenH = [];
-        foreach ($httpDirs as $dir) {
-            $out = sshExec($conn, "find ".escapeshellarg($dir)." -maxdepth 3 \\( -name '*access*' -o -name '*error*' \\) -type f 2>/dev/null | xargs -I{} stat --format='%Y %n' {} 2>/dev/null | sort -rn | awk '{print \$2}'");
-            foreach (array_filter(explode("\n", trim($out))) as $f) {
-                $f = trim($f);
-                if (!$f || isset($seenH[$f])) continue;
-                $seenH[$f] = true;
-                $sz = (int)trim(sshExec($conn, "stat -c '%s' ".escapeshellarg($f)." 2>/dev/null"));
-                $httpFiles[] = ['path'=>$f,'name'=>basename($f),'dir'=>dirname($f),'size'=>$sz];
-            }
+        // Один SSH-виклик: HTTP- і поштові журнали з розмірами, найновіші — першими
+        $found = sshFindFiles($conn, [
+            ['dirs' => ['/var/log/nginx', '/var/log/apache2', '/var/log/httpd', '/usr/local/nginx/logs'], 'depth' => 3,
+             'names' => ['*access*', '*error*'], 'sort' => 'mtime-desc', 'limit' => 500, 'tag' => 'http'],
+            ['dirs' => ['/var/log'], 'depth' => 3, 'names' => ['*access*'], 'sort' => 'mtime-desc', 'limit' => 50, 'tag' => 'http-fallback'],
+            ['dirs' => ['/var/log'], 'depth' => 2, 'names' => ['mail*', 'maillog*'], 'sort' => 'mtime-desc', 'limit' => 500, 'tag' => 'mail'],
+            ['dirs' => ['/opt/log/postfix'], 'depth' => 5, 'names' => [], 'sort' => 'path-desc', 'limit' => 500, 'tag' => 'mail'],
+        ]);
+        $row = fn($f) => ['path' => $f['path'], 'name' => $f['name'], 'dir' => $f['dir'], 'size' => $f['size']];
+        $httpFiles = array_values(array_map($row, array_filter($found, fn($f) => $f['tag'] === 'http')));
+        if (!$httpFiles) {   // як і раніше: /var/log — лише якщо в типових каталогах нічого
+            $httpFiles = array_values(array_map($row, array_filter($found, fn($f) => $f['tag'] === 'http-fallback')));
         }
-        // Якщо нічого — пошук по /var/log
-        if (empty($httpFiles)) {
-            $out = sshExec($conn, "find /var/log -maxdepth 3 -name '*access*' -type f 2>/dev/null | xargs -I{} stat --format='%Y %n' {} 2>/dev/null | sort -rn | awk '{print \$2}' | head -50");
-            foreach (array_filter(explode("\n", trim($out))) as $f) {
-                $f = trim($f);
-                if (!$f || isset($seenH[$f])) continue;
-                $seenH[$f] = true;
-                $sz = (int)trim(sshExec($conn, "stat -c '%s' ".escapeshellarg($f)." 2>/dev/null"));
-                $httpFiles[] = ['path'=>$f,'name'=>basename($f),'dir'=>dirname($f),'size'=>$sz];
-            }
-        }
-
-        // Mail лог файли: postfix/mail
-        $mailFiles = [];
-        $seenM = [];
-        // /var/log mail* — сортуємо по даті модифікації (найновіші перші)
-        $out = sshExec($conn, "find /var/log -maxdepth 2 \\( -name 'mail*' -o -name 'maillog*' \\) -type f 2>/dev/null | xargs -I{} stat --format='%Y %n' {} 2>/dev/null | sort -rn | awk '{print \$2}'");
-        foreach (array_filter(explode("\n", trim($out))) as $f) {
-            $f = trim($f);
-            if (!$f || isset($seenM[$f])) continue;
-            $seenM[$f] = true;
-            $sz = (int)trim(sshExec($conn, "stat -c '%s' ".escapeshellarg($f)." 2>/dev/null"));
-            if ($sz === 0) continue; // пропускаємо порожні файли
-            $mailFiles[] = ['path'=>$f,'name'=>basename($f),'dir'=>dirname($f),'size'=>$sz];
-        }
-        // /opt/log/postfix/ — sort -rV вже дає найновіші перші
-        $out = sshExec($conn, "find /opt/log/postfix -maxdepth 5 -type f 2>/dev/null | sort -rV | head -500");
-        foreach (array_filter(explode("\n", trim($out))) as $f) {
-            $f = trim($f);
-            if (!$f || isset($seenM[$f])) continue;
-            $seenM[$f] = true;
-            $sz = (int)trim(sshExec($conn, "stat -c '%s' ".escapeshellarg($f)." 2>/dev/null"));
-            if ($sz === 0) continue; // пропускаємо порожні файли
-            $mailFiles[] = ['path'=>$f,'name'=>basename($f),'dir'=>dirname($f),'size'=>$sz];
-        }
+        $mailFiles = array_values(array_map($row, array_filter($found, fn($f) => $f['tag'] === 'mail' && $f['size'] > 0)));
 
         echo json_encode(['http'=>$httpFiles,'mail'=>$mailFiles]);
         exit;
